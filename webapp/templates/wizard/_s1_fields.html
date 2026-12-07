@@ -19,7 +19,9 @@
     <div><label class="flabel">Correo electrónico</label><input class="finput" type="text" name="email" value="{{ client.email }}"></div>
     <div><label class="flabel">Ubicación (ciudad, provincia)</label><input class="finput" type="text" name="location" value="{{ client.location }}" placeholder="Ej: Atenas, Alajuela"></div>
     <div><label class="flabel">NISE (número de cliente en distribuidora)</label><input class="finput" type="text" name="nise" value="{{ client.nise }}"></div>
+    <div><label class="flabel">Proyecto / espacio (opcional)</label><input class="finput" type="text" name="project_label" value="{{ client.project_label }}" placeholder="Ej: Yarka – Casa de guarda 2" maxlength="120"></div>
   </div>
+  <p class="card-note-sm" style="margin-top:4px;">Úsalo cuando un cliente tenga varias cotizaciones (una por casa o edificio de la misma propiedad). Sale en la lista y en el PDF.</p>
 
   <h4 class="section-title" style="font-size:15px;margin-top:18px;">Pedido del cliente</h4>
   <p class="card-note-sm">Pega lo que el cliente envió (WhatsApp, correo, llamada). Se guarda con fecha y origen para consultarlo en cualquier paso.</p>

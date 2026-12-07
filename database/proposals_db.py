@@ -39,6 +39,7 @@ def create_proposal(
     system_type: str,
     client_id: str | None = None,
     prospect_id: str | None = None,
+    project_label: str | None = None,
 ) -> dict:
     """Create a proposal row + an initial unlocked version 1. Returns the version row."""
     db = get_client()
@@ -57,6 +58,8 @@ def create_proposal(
         proposal_payload["client_id"] = client_id
     if prospect_id:
         proposal_payload["prospect_id"] = prospect_id
+    if project_label:
+        proposal_payload["project_label"] = project_label
 
     proposal = db.table("proposals").insert(proposal_payload).execute().data[0]
     proposal_id = proposal["id"]
@@ -101,7 +104,7 @@ def list_proposals(status: str | None = None) -> list[dict]:
 def list_proposals_by_client(client_id: str, client_name: str = "") -> list[dict]:
     """Return proposals for a client by client_id, with client_name fallback."""
     db = get_client()
-    _select = "id, quote_number, created_at, system_type, proposal_versions(id, version_number, total_usd, locked, sent_to_client)"
+    _select = "id, quote_number, created_at, system_type, project_label, proposal_versions(id, version_number, total_usd, locked, sent_to_client)"
 
     rows: list[dict] = []
     seen: set[str] = set()
@@ -166,6 +169,14 @@ def update_proposal_system_type(proposal_id: str, system_type: str) -> dict:
     return result.data[0]
 
 
+def update_proposal_project_label(proposal_id: str, project_label: str | None) -> None:
+    """Proyecto / espacio of a quote (migration 075), e.g. "Yarka – Casa de guarda 2":
+    tells apart several quotes for the same client. Blank clears it."""
+    get_client().table("proposals").update(
+        {"project_label": (project_label or "").strip() or None, "updated_at": _now()}
+    ).eq("id", proposal_id).execute()
+
+
 def update_proposal_client(
     proposal_id: str,
     client_name: str,
@@ -179,10 +190,13 @@ def update_proposal_client(
     breadcrumb, or "Nueva versión" landing back on Step 1) must update this
     row too, not just `data.client` in the blob."""
     payload: dict = {"client_name": client_name, "updated_at": _now()}
+    # A proposal points at a client OR a prospect, never both (008's proposals_client_xor_prospect): setting one clears the other.
     if client_id:
         payload["client_id"] = client_id
-    if prospect_id:
+        payload["prospect_id"] = None
+    elif prospect_id:
         payload["prospect_id"] = prospect_id
+        payload["client_id"] = None
     result = (
         get_client()
         .table("proposals")

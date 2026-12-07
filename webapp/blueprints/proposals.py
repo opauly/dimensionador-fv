@@ -106,6 +106,7 @@ def _row(proposal: dict) -> dict:
         "unsent_hint": unsent_hint,
         "id": proposal["id"],
         "client_name": client_name,
+        "project_label": proposal.get("project_label") or "",
         "sys_label": sys_label,
         "status": status,
         "dot_color": STATUS_DOT.get(status, "#94a3b8"),
@@ -129,6 +130,7 @@ def _load_rows(estado: str, q: str) -> list[dict]:
             p for p in proposals
             if qq in (p.get("client_name") or "").lower()
             or qq in str(p.get("quote_number") or "").lower()
+            or qq in (p.get("project_label") or "").lower()
         ]
     return [_row(p) for p in proposals]
 

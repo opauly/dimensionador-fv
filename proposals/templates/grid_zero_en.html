@@ -24,6 +24,7 @@
 <table class="client-table">
   {% if quote_number %}<tr><td class="lbl">QUOTE NO.:</td><td>{{ quote_number }}</td></tr>{% endif %}
   <tr><td class="lbl">CLIENT:</td><td>{{ client.name }}</td></tr>
+  {% if client.project %}<tr><td class="lbl">PROJECT:</td><td>{{ client.project }}</td></tr>{% endif %}
   <tr><td class="lbl">LOCATION:</td><td>{{ client.location }}</td></tr>
   <tr><td class="lbl">NISE:</td><td>{{ client.nise }}</td></tr>
   <tr><td class="lbl">DATE:</td><td>{{ date }}</td></tr>
