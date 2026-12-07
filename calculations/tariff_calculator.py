@@ -74,6 +74,10 @@ def estimate_bill_crc(kwh: float, tariff_info: dict) -> float:
     if kwh <= 0:
         return round(fixed_charge)
 
+    tou = tariff_info.get("tou_crc_per_kwh")            # time-of-use tariff (T-MT): energy + demand priced at the plant's own load shape
+    if tou:
+        return round(fixed_charge + kwh * float(tou))
+
     tiers = sorted(tariff_info.get("tiers") or [], key=lambda t: t.get("sort_order", 0))
     energy_charge = 0.0
     for tier in tiers:

@@ -106,12 +106,31 @@ def _tariff_info(utility: dict) -> dict | None:
         return None
     from database.tariffs_db import get_tariff_tiers
 
-    return {
+    info = {
         "access_charge_crc": utility.get("access_charge_crc", 0),
         "bomberos_pct": utility.get("bomberos_pct", 0.0175),
         "iva_threshold_kwh": utility.get("iva_threshold_kwh", 280),
         "tiers": get_tariff_tiers(tariff_id),
     }
+    info.update(_tou_info(utility, tariff_id))
+    return info
+
+
+def _tou_info(utility: dict, tariff_id: str) -> dict:
+    """A time-of-use tariff (T-MT) on a three-phase draft: its price per kWh at the measured plant's load shape (energy + demand)."""
+    try:
+        from calculations import industrial_profiles as ip
+        from calculations import tariff_tou
+        from database.tariffs_db import get_tariff_periods
+
+        if str(utility.get("service_phases") or "1") != "3":
+            return {}
+        rates = tariff_tou.rates_from_rows(get_tariff_periods(tariff_id))
+        site = utility.get("profile_site_id") or ip.default_site_id()
+        unit = tariff_tou.unit_rate_crc_per_kwh(site, rates) if rates else None
+        return {"tou_crc_per_kwh": unit, "tou_rates": rates} if unit else {}
+    except Exception:                                   # noqa: BLE001
+        return {}
 
 
 def _location(site: dict) -> str:

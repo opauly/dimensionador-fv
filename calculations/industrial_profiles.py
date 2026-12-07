@@ -93,6 +93,54 @@ def _fetch_hourly(site_id: str) -> pd.Series | None:
     return s.asfreq("1h")                                # a hole stays NaN: the simulation only counts whole days
 
 
+def _fetch_peak(site_id: str) -> pd.Series | None:
+    """Highest 15-minute reading of each UTC hour (`egauge_hourly.peak_kw`): what a demand charge bills on."""
+    from database.supabase_client import get_client
+
+    t = get_client().schema("vrm").table("egauge_hourly")
+    ts, kw, start = [], [], 0
+    while True:
+        chunk = t.select("ts, peak_kw").eq("site_id", site_id).order("ts").range(start, start + PAGE - 1).execute().data or []
+        ts += [r["ts"] for r in chunk]
+        kw += [r["peak_kw"] for r in chunk]
+        if len(chunk) < PAGE:
+            break
+        start += PAGE
+    if not ts:
+        return None
+    return pd.Series(kw, index=pd.to_datetime(ts, utc=True), dtype=float, name=site_id).sort_index().asfreq("1h")
+
+
+def get_peak(site_id: str | None) -> pd.Series | None:
+    """The plant's hourly 15-minute peak, kW (same index as `get_hourly`). Memory -> disk cache (24 h) -> Supabase. None when unavailable."""
+    if not site_id:
+        return None
+    hit = _mem.get(("peak", site_id))
+    if hit and time.time() - hit[0] < CACHE_TTL_S:
+        return hit[1]
+    path = CACHE_DIR / f"egauge_peak_{site_id}.pkl"
+    try:
+        if path.exists() and time.time() - path.stat().st_mtime < CACHE_TTL_S:
+            s = pickle.loads(path.read_bytes())
+            _mem[("peak", site_id)] = (time.time(), s)
+            return s
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        s = _fetch_peak(site_id)
+    except Exception:                                   # noqa: BLE001
+        s = None
+    if s is None:
+        return hit[1] if hit else None
+    try:
+        CACHE_DIR.mkdir(exist_ok=True)
+        path.write_bytes(pickle.dumps(s))
+    except Exception:                                   # noqa: BLE001
+        pass
+    _mem[("peak", site_id)] = (time.time(), s)
+    return s
+
+
 def get_hourly(site_id: str | None) -> pd.Series | None:
     """The plant's hourly mean load, kW, hourly UTC index. Memory -> disk cache (24 h) -> Supabase. None when unavailable."""
     if not site_id:

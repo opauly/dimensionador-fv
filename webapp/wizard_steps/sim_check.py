@@ -74,6 +74,71 @@ def build(blob: dict, facts: dict) -> dict | None:
         return None
 
 
+_BILL_CACHE: dict = {}
+
+
+def tou_rates(blob: dict) -> dict | None:
+    """{period: {"energy", "demand"}} when the draft's tariff is time-of-use (T-MT...) and the service is three-phase, else None."""
+    try:
+        from calculations import industrial_profiles as ip
+        from calculations import tariff_tou
+        from database.tariffs_db import get_tariff_periods
+
+        tid = (blob.get("utility") or {}).get("tariff_type_id")
+        if not tid or not ip.is_three_phase(blob):
+            return None
+        return tariff_tou.rates_from_rows(get_tariff_periods(tid))
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
+def grid_zero_bills(blob: dict, kwp: float, inverter_kw: float, rates: dict) -> dict | None:
+    """The average monthly bill (₡) of the plant without and with the zero-export array, energy AND demand by period, replayed hour by hour
+    against the zone's 5 real years of sun. {"bill_before", "bill_after", "demand_before", "demand_after", "kw_before", "kw_after"} or None."""
+    try:
+        import numpy as np
+        import pandas as pd
+
+        from calculations import fleet_simulation as fs
+        from calculations import industrial_profiles as ip
+        from calculations import tariff_tou
+
+        ds = ip.dataset_for_blob(fs.get_dataset(), blob)
+        site = blob.get("site") or {}
+        avg = float((blob.get("consumption") or {}).get("avg_kwh") or 0)
+        if not ds or not ds.get("k") or kwp <= 0 or avg <= 0 or not ds.get("industrial_site"):
+            return None
+        zone = fs.nearest_zone(ds, site.get("lat"), site.get("lon"))
+        sc = fs._scenarios(ds, zone) if zone else None
+        if not sc or sc.get("zone") != zone:
+            return None
+        key = (id(ds), zone, round(kwp, 2), round(inverter_kw, 2), round(avg), tuple(sorted((p, r["energy"], r["demand"]) for p, r in rates.items())))
+        if key in _BILL_CACHE:
+            return _BILL_CACHE[key]
+        ratio = max(1.0, kwp / inverter_kw) if inverter_kw > 0 else 1.2
+        local = pd.DatetimeIndex(sc["index"] + pd.Timedelta(hours=fs.LOCAL_UTC_OFFSET_H))
+        uplift = tariff_tou.peak_uplift(ds["industrial_site"])
+        daily = avg / 30.4
+        before, after = [], []
+        for s in range(sc["unit"].shape[0]):
+            load = sc["unit"][s] * daily
+            pv = ds["k"] * kwp * sc["ghi"][s]
+            used = np.minimum(np.minimum(pv, kwp / ratio), load)
+            counted = np.repeat(sc["counted"][s], 24)
+            before.append(tariff_tou.monthly_bills(local, load, counted, rates, uplift))
+            after.append(tariff_tou.monthly_bills(local, load - used, counted, rates, uplift))
+        mean = lambda rows, k: float(np.mean([r[k] for r in rows]))              # noqa: E731
+        out = {"bill_before": mean(before, "total"), "bill_after": mean(after, "total"),
+               "demand_before": mean(before, "demand"), "demand_after": mean(after, "demand"),
+               "kw_before": before[0]["kw"], "kw_after": after[0]["kw"]}
+        if len(_BILL_CACHE) > 200:
+            _BILL_CACHE.clear()
+        _BILL_CACHE[key] = out
+        return out
+    except Exception:                                   # noqa: BLE001 — informational, never break Equipos
+        return None
+
+
 def grid_zero_real(blob: dict, kwp: float, inverter_kw: float) -> dict | None:
     """Grid Zero: what the chosen array really avoids buying — the site's load replayed hour by hour against 5 years of the nearest zone's
     sun with zero export and the real DC/AC ratio (`fleet_simulation.grid_zero_reduction`). None when the history, the consumption or the
@@ -92,6 +157,10 @@ def grid_zero_real(blob: dict, kwp: float, inverter_kw: float) -> dict | None:
         if not zone:
             return None
         ratio = max(1.0, kwp / inverter_kw) if inverter_kw > 0 else 1.2
-        return fs.grid_zero_reduction(ds, zone, avg / 30.4, kwp, ratio)
+        out = fs.grid_zero_reduction(ds, zone, avg / 30.4, kwp, ratio)
+        rates = tou_rates(blob)
+        if out and rates:                               # time-of-use tariff: the bill comes from the hourly replay (energy + demand)
+            out = {**out, **(grid_zero_bills(blob, kwp, inverter_kw, rates) or {})}
+        return out
     except Exception:                                   # noqa: BLE001 — informational, never break Equipos
         return None

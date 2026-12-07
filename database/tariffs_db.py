@@ -51,6 +51,16 @@ def get_tariff_tiers(tariff_type_id: str) -> list[dict]:
     return result.data or []
 
 
+def get_tariff_periods(tariff_type_id: str) -> list[dict]:
+    """The punta / valle / noche rows of a time-of-use tariff (energy ₡/kWh + demand ₡/kW per period); [] for an ordinary tariff or on any
+    failure (the table is migration 072)."""
+    try:
+        return (get_client().table("tariff_periods").select("period, energy_rate_crc, demand_rate_crc")
+                .eq("tariff_type_id", tariff_type_id).execute().data or [])
+    except Exception:                                   # noqa: BLE001
+        return []
+
+
 def get_tariff_info(distributor_abbrev: str, code: str) -> dict | None:
     """Return tariff_type row + its tiers for a distributor abbreviation and tariff code."""
     db = get_client()
