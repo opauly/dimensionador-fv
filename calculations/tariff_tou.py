@@ -51,8 +51,15 @@ def rates_from_rows(rows: list[dict]) -> dict[str, dict] | None:
     return out if all(p in out for p in PERIODS) else None
 
 
+# Billed demand seen in the plant's real CNFL bills (Jan 2021 - Mar 2022, 15 months) over what the eGauge replay gave for the same plant
+# (2022-2026 months): punta 66.6 / 61.3 kW, valle 68.3 / 62.1, noche 55.8 / 54.3. The meter's peaks run higher than the eGauge's, so every
+# demand reading of that plant is raised by this ratio. Oscar, 2026-12: "sí, sube la demanda".
+BILLED_DEMAND_FACTOR = {"mar-profundo-planta-actual": {"punta": 1.087, "valle": 1.100, "noche": 1.027}}
+
+
 def peak_uplift(site_id: str | None) -> dict[str, float]:
-    """Per period, the measured plant's monthly (highest 15-minute reading) / (highest hourly mean), averaged over its months. 1.0 without data."""
+    """Per period, the factor that turns an hourly monthly maximum into the billed demand: the plant's measured (highest 15-minute reading) /
+    (highest hourly mean), averaged over its months, times `BILLED_DEMAND_FACTOR` when real bills exist for the plant. 1.0 without data."""
     from calculations import industrial_profiles as ip
 
     flat = {p: 1.0 for p in PERIODS}
@@ -68,6 +75,8 @@ def peak_uplift(site_id: str | None) -> dict[str, float]:
         g = df[mask].groupby("ym").agg(m=("m", "max"), p=("p", "max"))
         g = g[g.m > 0]
         out[name] = float((g.p / g.m).mean()) if len(g) else 1.0
+    for name, k in BILLED_DEMAND_FACTOR.get(site_id, {}).items():
+        out[name] *= k
     return out
 
 

@@ -26,6 +26,10 @@ CACHE_TTL_S = 24 * 3600
 PAGE = 1000
 DEFAULT_V_LL = 208.0
 
+# Share of a measured plant's average load that is refrigeration, from its per-circuit eGauge (`vrm.egauge_circuits_hourly`): Mar Profundo's
+# chambers #2-#5 average 23.7 of 37.2 kW (2022-01 to 2026-10, 42,025 hours). Used to split a new plant's calibrated load list.
+REFRIGERATION_SHARE = {"mar-profundo-planta-actual": 0.637}
+
 _mem: dict = {}
 _derived: dict = {}
 
@@ -139,6 +143,10 @@ def get_peak(site_id: str | None) -> pd.Series | None:
         pass
     _mem[("peak", site_id)] = (time.time(), s)
     return s
+
+
+def refrigeration_share(site_id: str | None) -> float | None:
+    return REFRIGERATION_SHARE.get(site_id)
 
 
 def get_hourly(site_id: str | None) -> pd.Series | None:

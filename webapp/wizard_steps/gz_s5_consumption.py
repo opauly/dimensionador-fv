@@ -254,10 +254,11 @@ def calibrate_to_plant(blob: dict, loads: list[dict], scale: float) -> tuple[lis
     from calculations import industrial_profiles as ip
     from calculations.tablero_industrial import calibrate
 
-    st = ip.stats(ip.profile_id_for(blob))
+    site = ip.profile_id_for(blob)
+    st = ip.stats(site)
     if not st or not st.get("mean_kw"):
         return loads, None
-    rows, info = calibrate(loads, st["mean_kw"] * scale, st.get("night_ratio"))
+    rows, info = calibrate(loads, st["mean_kw"] * scale, st.get("night_ratio"), ip.refrigeration_share(site))
     info.update(scale=scale, plant_kw=st["mean_kw"])
     return rows, info
 

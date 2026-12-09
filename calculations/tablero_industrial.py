@@ -60,6 +60,12 @@ HOURS_PER_MONTH = 730.0
 ALWAYS_ON = tuple(CATEGORIES[k][0] for k in ("compresores", "refrigeracion", "respaldo", "deshielo", "puertas"))
 
 
+# With the plant's measured split (see `calibrate`): the refrigeration group, and the UPS / backup line that runs at a fraction of its nameplate.
+REFRIGERATION_GROUP = tuple(CATEGORIES[k][0] for k in ("compresores", "refrigeracion", "deshielo", "puertas"))
+BACKUP = CATEGORIES["respaldo"][0]
+BACKUP_DUTY = 0.4        # a UPS / telecom line never runs at its nameplate: 30-50 % is typical (assumption, editable in the table as hours/day)
+
+
 def _kw(r: dict) -> float:
     return float(r.get("W") or 0) * float(r.get("Und") or 1) / 1000.0
 
@@ -68,7 +74,8 @@ def _avg_kw(rows: list[dict]) -> float:
     return sum(_kw(r) * float(r.get("h/día") or 0) * float(r.get("días/mes") or 0) for r in rows) / HOURS_PER_MONTH
 
 
-def calibrate(loads: list[dict], target_avg_kw: float, continuous_share: float | None = None) -> tuple[list[dict], dict]:
+def calibrate(loads: list[dict], target_avg_kw: float, continuous_share: float | None = None,
+              refrigeration_share: float | None = None) -> tuple[list[dict], dict]:
     """Set the equivalent hours/day so the whole list averages `target_avg_kw`, using the measured plant as the guide.
 
     `continuous_share` = share of the plant's energy that runs through the night (the measured plant's night mean over its overall
@@ -77,7 +84,15 @@ def calibrate(loads: list[dict], target_avg_kw: float, continuous_share: float |
     absorbs what is left of the always-on part, all its rows sharing one value. Without it, only refrigeration moves.
     Returns (new rows, info) with info = {status, hours, day_factor, target_kw, fixed_kw, refrigeration_kw, note}; status "ok" | "cap" (even
     at 24 h the installed refrigeration falls short: hours stay at 24) | "floor" (the always-on rest already reaches the target:
-    hours untouched) | "none" (no refrigeration rows)."""
+    hours untouched) | "none" (no refrigeration rows).
+
+    `refrigeration_share` = share of the measured plant's average load that is refrigeration (its chambers, from the per-circuit eGauge). When
+    given, the split is the measured one instead of the night-based one: refrigeration (compressors + evaporators, with defrost and door
+    heaters at their first-pass hours) gets that share of the target, the UPS line runs at `BACKUP_DUTY` of its nameplate, and every other
+    category shares the remainder through one common factor on its hours."""
+    others = [r for r in loads if r.get("Categoría") not in REFRIGERATION_GROUP and r.get("Categoría") != BACKUP]
+    if refrigeration_share and 0 < refrigeration_share < 1 and _avg_kw(others) > 0:      # something besides refrigeration must take its share
+        return _calibrate_by_share(loads, target_avg_kw, refrigeration_share)
     rows = [dict(r) for r in loads]
     refr = [r for r in rows if r.get("Categoría") in CALIBRATED]
     ref_kw = sum(_kw(r) for r in refr)
@@ -117,6 +132,52 @@ def calibrate(loads: list[dict], target_avg_kw: float, continuous_share: float |
     if status == "ok":
         notes.append(f"Refrigeración y compresores a {h:g} h/día equivalentes ({h / 24 * 100:.0f} % de la potencia instalada en promedio) "
                      f"para que el total promedie {target_avg_kw:,.0f} kW.")
+    info.update(status=status, hours=h, note=" ".join(notes))
+    return rows, info
+
+
+def _calibrate_by_share(loads: list[dict], target: float, share: float) -> tuple[list[dict], dict]:
+    rows = [dict(r) for r in loads]
+    comp = [r for r in rows if r.get("Categoría") in CALIBRATED]
+    ref_kw = sum(_kw(r) for r in comp)
+    per_hour = sum(_kw(r) * float(r.get("días/mes") or 0) for r in comp)
+    info = {"status": "none", "hours": None, "day_factor": None, "target_kw": target, "refrigeration_kw": ref_kw, "note": "",
+            "refrigeration_share": share, "backup_duty": BACKUP_DUTY}
+    if per_hour <= 0:
+        info["note"] = "No hay filas de refrigeración o compresores para calibrar."
+        return rows, info
+    notes = []
+    backup = [r for r in rows if r.get("Categoría") == BACKUP]
+    for r in backup:
+        r["h/día"] = round(24.0 * BACKUP_DUTY, 2)
+    rest = [r for r in rows if r.get("Categoría") not in REFRIGERATION_GROUP and r.get("Categoría") != BACKUP]
+    want_rest = target * (1.0 - share) - _avg_kw(backup)
+    have_rest = _avg_kw(rest)
+    if backup:
+        notes.append(f"UPS y telecom a {BACKUP_DUTY * 100:.0f} % de su potencia nominal ({24 * BACKUP_DUTY:.1f} h/día equivalentes).")
+    if have_rest > 0 and want_rest > 0:
+        f = want_rest / have_rest
+        for r in rest:
+            r["h/día"] = round(min(24.0, float(r.get("h/día") or 0) * f), 2)
+        info["day_factor"] = round(f, 3)
+        notes.append(f"En la planta medida, lo que no es refrigeración promedia {target * (1 - share):,.0f} kW al ritmo de la escala pedida (hielo, proceso, "
+                     f"UPS, A/C, luces, tomas), así que las horas del resto se multiplican por {f:.2f}.")
+    side = [r for r in rows if r.get("Categoría") in REFRIGERATION_GROUP and r.get("Categoría") not in CALIBRATED]
+    h = (target * share - _avg_kw(side)) * HOURS_PER_MONTH / per_hour
+    info["fixed_kw"] = target - target * share + _avg_kw(side)
+    if h <= 0:
+        info.update(status="floor", note=" ".join(notes + ["Deshielo y resistencias de puerta ya alcanzan la parte de refrigeración: no se tocaron las horas de compresores."]))
+        return [dict(r) for r in loads], info
+    status = "ok"
+    if h > 24.0:
+        h, status = 24.0, "cap"
+        notes.append(f"Aun a 24 h al día la refrigeración instalada ({ref_kw:,.0f} kW) no alcanza el {share * 100:.0f} % del objetivo: la planta nueva queda por debajo de la escala pedida.")
+    h = round(h, 2)
+    for r in comp:
+        r["h/día"] = h
+    if status == "ok":
+        notes.append(f"Refrigeración y compresores a {h:g} h/día equivalentes ({h / 24 * 100:.0f} % de la potencia instalada en promedio): "
+                     f"{share * 100:.0f} % del promedio de {target:,.0f} kW, como en la planta medida.")
     info.update(status=status, hours=h, note=" ".join(notes))
     return rows, info
 

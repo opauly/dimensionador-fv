@@ -92,6 +92,20 @@ with app.test_request_context("/"):
     cs = s6.build_context({**BASE})
     check("single-phase Equipos is unchanged (no stand-in, no recommendation)", (cs["selected_inverter"].get("generic"), cs["reco"]), (None, None))
 
+# measured split: refrigeration takes its share of the target, the UPS runs at 40 % of its nameplate, the rest takes the remainder
+from calculations.tablero_industrial import calibrate  # noqa: E402
+
+_L = [{"Descripción": d, "W": w, "Und": 1, "h/día": h, "días/mes": 30, "Categoría": c, "Tablero": "TP"} for d, w, h, c in
+      [("rack", 200000, 24, "Compresores / rack"), ("evap", 40000, 24, "Refrigeración (evaporadores)"), ("ups", 10000, 24, "UPS / telecom / alarmas"),
+       ("proc", 50000, 10, "Proceso / producción"), ("ilum", 10000, 12, "Iluminación")]]
+_R, _I = calibrate(_L, 70.0, 0.8, 0.6)
+_avg = lambda rows: sum(r["W"] * r["Und"] * r["h/día"] * r["días/mes"] for r in rows) / 1000 / 730
+_refr = [r for r in _R if r["Categoría"] in ("Compresores / rack", "Refrigeración (evaporadores)")]
+check("measured split: the list averages the target", abs(_avg(_R) - 70.0) < 0.5)
+check("measured split: refrigeration takes its share", abs(_avg(_refr) - 70.0 * 0.6) < 0.5)
+check("measured split: the UPS runs at 40 % of nameplate", next(r for r in _R if r["Categoría"].startswith("UPS"))["h/día"], 9.6)
+check("measured split is repeatable", [r["h/día"] for r in calibrate(_R, 70.0, 0.8, 0.6)[0]], [r["h/día"] for r in _R])
+
 print()
 print("ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}")
 sys.exit(1 if fails else 0)

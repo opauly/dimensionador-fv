@@ -87,7 +87,7 @@
               hx-include="#s5-loads-rows input, #s5-plant-scale" hx-target="#s5-consumo" hx-swap="outerHTML">Ajustar horas de refrigeración</button>
     </div>
     <p class="card-note-sm" style="margin:6px 0 0;">La planta actual (eGauge) promedia <b>{{ '{:,.0f}'.format(industrial_check.ref_avg_kw) }} kW</b>, así que el objetivo es
-      <b>{{ '{:,.0f}'.format(industrial_check.ref_avg_kw * plant_scale) }} kW</b>. Compresores y evaporadores absorben la diferencia (los planos no dicen cuánto trabajan); el resto de las horas no se toca.
+      <b>{{ '{:,.0f}'.format(industrial_check.ref_avg_kw * plant_scale) }} kW</b>. {% if plant_calibration and plant_calibration.refrigeration_share %}Se reparte como en la planta medida: refrigeración {{ '{:.0f}'.format(plant_calibration.refrigeration_share * 100) }} %, el resto de la planta lo demás (los planos no dicen cuánto trabaja cada equipo).{% else %}Compresores y evaporadores absorben la diferencia (los planos no dicen cuánto trabajan); el resto de las horas no se toca.{% endif %}
       {% if plant_calibration and plant_calibration.note %}<br>{{ '⚠ ' if plant_calibration.status in ('cap', 'floor') else '✓ ' }}{{ plant_calibration.note }}{% endif %}</p>
   </div>
   {% endif %}
