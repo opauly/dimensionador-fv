@@ -78,7 +78,7 @@
            hx-include="#s6-obj input, #s6-obj select" hx-target="#s6-obj" hx-swap="outerHTML" hx-trigger="change">
     <b>Usar datos reales de la flota</b></label>
   <span class="obj-info" tabindex="0" aria-label="Más información">ⓘ<span class="obj-tip">{% if uses_fleet %}Con el clima real y los consumos de la flota: <b>Mínimo</b> cumple justo las metas · <b>Óptimo</b> agrega margen para días nublados y de mucho consumo · <b>Máximo</b> deja espacio para crecer.
-    {% else %}Cálculo teórico: las columnas salen de las fórmulas (días de autonomía, margen y cobertura FV).{% endif %}</span></span>
+    {% else %}Cálculo teórico: las columnas salen de las fórmulas ({{ 'noches de respaldo y de ciclado, cobertura FV' if system_type == 'hybrid' else 'días de autonomía, margen y cobertura FV' }}).{% endif %}</span></span>
 </div>
 {% elif system_type == 'grid_zero' %}
 <div class="obj-presets">
@@ -185,8 +185,10 @@
         {% endfor %}
       </tbody>
     </table>
+        {% set legend_rows = block.rows|selectattr('legend')|list %}
         {% set goal_row = block.rows|selectattr('met')|list|first if block.rows|selectattr('met')|list else none %}
-    {% if goal_row %}<p class="obj-legend">✓ cumple la meta de esa columna: {{ goal_row.goal[0] }} % de los hogares (Mínimo) · {{ goal_row.goal[1] }} % (Óptimo) · {{ goal_row.goal[2] }} %{% if goal_row.growth %} con {{ goal_row.growth }} % más consumo{% endif %} (Máximo)</p>{% endif %}
+    {% if legend_rows %}{% for lr in legend_rows %}<p class="obj-legend">{{ lr.legend }}</p>{% endfor %}
+    {% elif goal_row %}<p class="obj-legend">✓ cumple la meta de esa columna: {{ goal_row.goal[0] }} % de los hogares (Mínimo) · {{ goal_row.goal[1] }} % (Óptimo) · {{ goal_row.goal[2] }} %{% if goal_row.growth %} con {{ goal_row.growth }} % más consumo{% endif %} (Máximo)</p>{% endif %}
 
     <div class="obj-alerts">
     {% for w in block.warnings %}<div class="obj-alert warn">⚠ {{ w }}</div>{% endfor %}

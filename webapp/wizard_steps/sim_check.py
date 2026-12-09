@@ -30,9 +30,19 @@ def build(blob: dict, facts: dict) -> dict | None:
         reserve = float(sp["goals"].get("reserve_soc_pct") or (30.0 if hybrid else 35.0))
         compare = {"installed": batt}
         site = blob.get("site") or {}
+        growth_pct = None
         if hybrid:
             out_goal, night_goal = sp["goals"].get("outage_cover_pct"), sp["goals"].get("night_cover_pct")
             zone = fs.nearest_zone(ds, site.get("lat"), site.get("lon")) if (out_goal or night_goal) else None
+            # Same columns as Objetivos (s6_objetivos._apply_hybrid_reliability): Mínimo the goal, Óptimo the goal + 5 points, Máximo
+            # that with the "crecimiento futuro" load.
+            tier = facts.get("tier") or "optimo"
+            step = 0.0 if tier == "piso" else s6_objetivos.HYBRID_OPTIMO_STEP_PTS
+            out_goal = min(99.0, float(out_goal) + step) if out_goal else out_goal
+            night_goal = min(99.0, float(night_goal) + step) if night_goal else night_goal
+            if tier == "techo":
+                growth = s6_objetivos._growth_factor(sp["goals"], inputs)
+                daily, growth_pct = daily * growth, (growth - 1.0) * 100.0
             res = fs.design_hybrid(ds, daily, kwp, reserve_pct=reserve, compare_batteries=compare, zone=zone)
         else:
             res = fs.design(ds, daily, kwp, reserve_pct=reserve, compare_batteries=compare)
@@ -44,15 +54,18 @@ def build(blob: dict, facts: dict) -> dict | None:
         if hybrid:
             night_t = float(night_goal) if night_goal else fs.NIGHT_TARGET_PCT
             out_t = float(out_goal) if out_goal else fs.OUTAGE_TARGET_PCT
-            night_ok = c["nights_ok_pct"] >= night_t
-            out_ok = c["outage_cover_pct"] is None or c["outage_cover_pct"] >= out_t
+            # With Objetivos goals set, only the goals asked for are judged (a Mínimo sized for outages is not failed on nights).
+            judge_night, judge_out = (bool(night_goal), bool(out_goal)) if (out_goal or night_goal) else (True, True)
+            night_ok = not judge_night or c["nights_ok_pct"] >= night_t - 0.5
+            out_ok = not judge_out or c["outage_cover_pct"] is None or c["outage_cover_pct"] >= out_t - 0.5
             fails = [t for t, ok in (("la noche", night_ok), ("los cortes de red", out_ok)) if not ok]
-            out.update(ok=not fails, fails=fails, nights_ok_pct=c["nights_ok_pct"], night_target=night_t,
+            out.update(ok=not fails, fails=fails, nights_ok_pct=c["nights_ok_pct"], night_target=night_t, judge_night=judge_night,
                        outage_cover_pct=c["outage_cover_pct"], outage_target=out_t,
                        zone_label=res.get("zone_label") if zone else None, years=res.get("years") if zone else None,
                        import_pct=c["import_pct"], import_pct_adj=c["import_pct_adj"],
                        battery_min_nights=res["battery_min_nights"], battery_min_backup=res["battery_min_backup"],
-                       backup_median_h=c["backup_median_h"], backup_p10_h=c["backup_p10_h"], outages_enough=res["outages"]["enough"])
+                       backup_median_h=c["backup_median_h"], backup_p10_h=c["backup_p10_h"], outages_enough=res["outages"]["enough"],
+                       growth_pct=growth_pct)
         else:
             days_ok, streak_ok = c["fail_pct_physical"] <= fs.TARGET_FAIL_PCT, c["streak_p90"] <= fs.TARGET_STREAK_DAYS
             fails = [t for t, ok in (("los días con apagón", days_ok), ("el apagón más largo", streak_ok)) if not ok]

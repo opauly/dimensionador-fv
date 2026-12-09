@@ -23,7 +23,7 @@
     {% if not goals_verdict %}
     <div class="simc-banner {{ 'ok' if sc.ok else 'bad' }}">
       {% if sc.ok %}✅ Con clima y consumos reales, este equipo cumple.{% else %}❌ No cumple en {{ sc.fails|join(' ni en ') }}.{% endif %}
-      <span style="font-weight:400;">({{ '%.1f'|format(sc.kwp) }} kWp · {{ '%.1f'|format(sc.battery) }} kWh · {{ '%.1f'|format(sc.daily_kwh) }} kWh/día)</span>
+      <span style="font-weight:400;">({{ '%.1f'|format(sc.kwp) }} kWp · {{ '%.1f'|format(sc.battery) }} kWh · {{ '%.1f'|format(sc.daily_kwh) }} kWh/día{% if sc.growth_pct %}, con {{ '%.0f'|format(sc.growth_pct) }} % más consumo{% endif %})</span>
     </div>
     <div class="simc-stats">
     {% if sc.kind == 'off_grid' %}
@@ -33,7 +33,7 @@
       {% if sc.soc_typ_pct is not none %}<div class="simc-stat"><div class="v">{{ '%.0f'|format(sc.soc_typ_pct) }} %</div><div class="l">nivel mínimo típico de la batería (un día normal)</div></div>{% endif %}
       <div class="simc-stat"><div class="v">{{ '%.1f'|format(sc.reserve_days_pct) }} %</div><div class="l">de los días tocan el margen de {{ '%.0f'|format(sc.reserve_pct) }} %</div></div>
     {% else %}
-      <div class="simc-stat"><div class="v {{ 'ok' if sc.nights_ok_pct >= sc.night_target else 'bad' }}">{{ '%.0f'|format(sc.nights_ok_pct) }} %</div><div class="l">de las noches cubiertas (meta ≥ {{ '%.0f'|format(sc.night_target) }} %)</div></div>
+      <div class="simc-stat"><div class="v {% if sc.judge_night %}{{ 'ok' if sc.nights_ok_pct >= sc.night_target - 0.5 else 'bad' }}{% endif %}">{{ '%.0f'|format(sc.nights_ok_pct) }} %</div><div class="l">de las noches cubiertas{% if sc.judge_night %} (meta ≥ {{ '%.0f'|format(sc.night_target) }} %){% endif %}</div></div>
       <div class="simc-stat"><div class="v {{ 'ok' if sc.outage_cover_pct is none or sc.outage_cover_pct >= sc.outage_target else 'bad' }}">{% if sc.outage_cover_pct is not none %}{{ '%.0f'|format(sc.outage_cover_pct) }} %{% else %}—{% endif %}</div><div class="l">de los cortes de red reales que aguanta (meta ≥ {{ '%.0f'|format(sc.outage_target) }} %)</div></div>
       <div class="simc-stat"><div class="v">{{ '%.0f'|format(sc.import_pct) }} %</div><div class="l">de la carga que sigues comprando{% if sc.import_pct_adj is not none %} (real típico ≈{{ '%.0f'|format(sc.import_pct_adj) }} %){% endif %}</div></div>
       <div class="simc-stat"><div class="v">{{ '%.0f'|format(sc.battery_min_nights) if sc.battery_min_nights else '—' }}{% if sc.outages_enough %} / {{ '%.0f'|format(sc.battery_min_backup) if sc.battery_min_backup else '—' }}{% endif %} kWh</div><div class="l">batería mínima para la noche{% if sc.outages_enough %} / los cortes{% endif %} (instalada: {{ '%.0f'|format(sc.battery) }})</div></div>

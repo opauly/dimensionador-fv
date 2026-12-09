@@ -329,7 +329,7 @@
             <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} Con clima real: apagón el <b>{{ '%.1f'|format(rl.fail_pct) }}%</b> de los días · el más largo <b>{{ '%.0f'|format(rl.streak) }}</b> día(s)</span><br>
             {% endif %}
           {% elif rl %}
-            <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} Datos reales: <b>{{ '%.0f'|format(rl.nights_ok_pct) }}%</b> de noches cubiertas{% if rl.outage_cover_pct is not none %} · <b>{{ '%.0f'|format(rl.outage_cover_pct) }}%</b> de cortes aguantados{% endif %}</span><br>
+            <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} {% if rl.years %}Clima real ({{ rl.years }} años){% else %}Datos reales{% endif %}: {% if rl.outage_cover_pct is not none %}<b>{{ '%.0f'|format(rl.outage_cover_pct) }}%</b> de cortes aguantados (meta ≥ {{ '%.0f'|format(rl.outage_target) }}%) · {% endif %}<b>{{ '%.0f'|format(rl.nights_ok_pct) }}%</b> de noches cubiertas{% if rl.judge_night %} (meta ≥ {{ '%.0f'|format(rl.night_target) }}%){% endif %}{% if rl.growth_pct %}, con {{ '%.0f'|format(rl.growth_pct) }} % más consumo{% endif %}</span><br>
           {% endif %}
           {% elif c.bank.unmet_load_days == 0 %}
             <span style="color:#166534;">✅ Recarga completa: <b>{{ '%.0f'|format(c.bank.days_full_pct) }}%</b> de los días (simulado sobre un año real de irradiancia)</span><br>

@@ -121,7 +121,7 @@ FIELD_SPECS: dict[str, list[dict]] = {
         {"name": "cycling_nights", "label": "Noches de ciclado", "unit": "noches", "kind": _N, "step": 0.05,
          "help": "Noches de la carga servida que la ventana diaria de ciclado (sobre la reserva) debe cubrir."},
         {"name": "outage_cover_pct", "label": "Cortes de red que debe aguantar (mínimo)", "unit": "% de los cortes", "kind": _N, "step": 1, "optional": True,
-         "help": "Qué parte de los cortes de red reales (duración medida en la flota) debe aguantar la batería con las cargas críticas, con {años} de clima real de la zona del sitio. La batería sale del tamaño más chico que lo cumple; las noches de respaldo y de ciclado de abajo quedan como mínimos. Vacío = solo las fórmulas. Rango 50–99 %."},
+         "help": "Qué parte de los cortes de red reales (duración medida en la flota) debe aguantar la batería con las cargas críticas, con {años} de clima real de la zona del sitio. La batería del Mínimo es la más chica que lo cumple; las noches de respaldo y de ciclado de abajo no se usan. Vacío = solo las fórmulas. Rango 50–99 %."},
         {"name": "night_cover_pct", "label": "Noches que debe cubrir (mínimo)", "unit": "% de las noches", "kind": _N, "step": 1, "optional": True,
          "help": "En qué parte de las noches la batería debe llegar al amanecer con la carga crítica, sin comprar a la red ({años} de clima real de la zona). Vacío = no se pide. Rango 50–99 %."},
         {"name": "battery_basis", "label": "Base de la batería", "unit": "", "kind": _S,
@@ -147,6 +147,9 @@ FIELD_SPECS: dict[str, list[dict]] = {
          "help": "Parte del área del techo que puede llevar paneles (sin bordes, ventilas, sombras ni pasillos)."},
         {"name": "reduction_target_pct", "label": "Reducción de kWh objetivo (opcional)", "unit": "% del consumo", "kind": _N, "step": 5, "optional": True,
          "help": "Meta de energía de la red que el sistema debe evitar, sobre el consumo de toda la casa. Déjala vacía si solo importa la cobertura."},
+
+        {"name": "future_growth_pct", "label": "Crecimiento futuro (escenario Máximo)", "unit": "% más consumo", "kind": _N, "step": 5, "optional": True,
+         "help": "El escenario Máximo se dimensiona para este consumo extra, por si el cliente quiere quedar holgado. Mínimo y Óptimo usan el consumo de hoy. Rango 0–200 %."},
     ],
     "grid_zero": [
         {"name": "reduction_target_pct", "label": "Reducción de kWh mensual objetivo", "unit": "% del consumo", "kind": _N, "step": 5,
@@ -155,13 +158,16 @@ FIELD_SPECS: dict[str, list[dict]] = {
          "help": "Cuánto puede superar la potencia del arreglo a la del inversor."},
         {"name": "max_system_kwp", "label": "Tope de tamaño del sistema (opcional)", "unit": "kWp", "kind": _N, "step": 0.5, "optional": True,
          "help": "Límite de kWp por techo, presupuesto u otra razón. Déjalo vacío si no hay."},
+
+        {"name": "future_growth_pct", "label": "Crecimiento futuro (escenario Máximo)", "unit": "% más consumo", "kind": _N, "step": 5, "optional": True,
+         "help": "El escenario Máximo se dimensiona para este consumo extra, por si el cliente quiere quedar holgado. Mínimo y Óptimo usan el consumo de hoy. Rango 0–200 %."},
     ],
 }
 
 # Off-Grid margin and PV coverage are hard to pick up front; the preset buttons fill them, so they live under "Ajustes finos".
 _ADVANCED = {"off_grid": ("autonomy_days", "typical_min_soc_pct", "reserve_soc_pct", "pv_design_factor", "inverter_loading_target_pct"),
-             "hybrid": ("reserve_soc_pct", "backup_nights", "cycling_nights", "pv_coverage", "inverter_islanded_loading_target_pct"),
-             "grid_zero": ("max_dc_ac_ratio",)}
+             "hybrid": ("reserve_soc_pct", "backup_nights", "cycling_nights", "pv_coverage", "inverter_islanded_loading_target_pct", "future_growth_pct"),
+             "grid_zero": ("max_dc_ac_ratio", "future_growth_pct")}
 for _st, _names in _ADVANCED.items():
     for _sp in FIELD_SPECS[_st]:
         if _sp["name"] in _names:
@@ -223,8 +229,10 @@ def _preset_goals(system_type: str, preset: str) -> dict:
 def _default_goals(system_type: str, daytime_fraction: float) -> dict:
     if system_type == "grid_zero":
         g = dt.grid_zero_default_goals(daytime_fraction)
-        return {"reduction_target_pct": g.reduction_target_pct, "max_dc_ac_ratio": g.max_dc_ac_ratio, "max_system_kwp": None}
-    return {**_preset_goals(system_type, _default_preset(system_type)), **({"max_fail_days_year": DEFAULT_MAX_FAIL_DAYS, "future_growth_pct": DEFAULT_FUTURE_GROWTH_PCT} if system_type == "off_grid" else {}),
+        return {"reduction_target_pct": g.reduction_target_pct, "max_dc_ac_ratio": g.max_dc_ac_ratio, "max_system_kwp": None,
+                "future_growth_pct": DEFAULT_FUTURE_GROWTH_PCT}
+    return {**_preset_goals(system_type, _default_preset(system_type)), "future_growth_pct": DEFAULT_FUTURE_GROWTH_PCT,
+            **({"max_fail_days_year": DEFAULT_MAX_FAIL_DAYS} if system_type == "off_grid" else {}),
             **({"outage_cover_pct": DEFAULT_OUTAGE_COVER_PCT, "night_cover_pct": DEFAULT_NIGHT_COVER_PCT} if system_type == "hybrid" else {}),
             "roof_area_m2": None, "roof_panel_w": DEFAULT_ROOF_PANEL_W,
             "roof_panel_len_m": dt.ROOF_DEFAULT_PANEL_LEN_M, "roof_panel_wid_m": dt.ROOF_DEFAULT_PANEL_WID_M, "roof_packing_pct": dt.ROOF_DEFAULT_PACKING_PCT}
@@ -408,7 +416,11 @@ def _status(system_type: str, goals: dict, assumptions: dict, daytime_fraction: 
             reduction_target_pct=goals.get("reduction_target_pct"),
             max_dc_ac_ratio=goals.get("max_dc_ac_ratio"), max_system_kwp=goals.get("max_system_kwp"))
         st = dt.grid_zero_goal_status(g, daytime_fraction)
-        return {"errors": st["errors"], "needs_ack": st["needs_acknowledgement"], "ceiling_pct": st["ceiling_pct"]}
+        errs = list(st["errors"])
+        gr = goals.get("future_growth_pct")
+        if gr is not None and not (0.0 <= gr <= 200.0):
+            errs.append(f"future_growth_pct: el crecimiento futuro debe estar entre 0 y 200 % o quedar vacío (recibido {gr:g})")
+        return {"errors": errs, "needs_ack": st["needs_acknowledgement"], "ceiling_pct": st["ceiling_pct"]}
 
     errors = dt.validate_goals(system_type, _tier_from_goals(system_type, goals))
     fd = goals.get("max_fail_days_year") if system_type == "off_grid" else None
@@ -419,7 +431,7 @@ def _status(system_type: str, goals: dict, assumptions: dict, daytime_fraction: 
             v = goals.get(_k)
             if v is not None and not (50.0 <= v <= 99.0):
                 errors.append(f"{_k}: % de {_lab} debe estar entre 50 y 99 o quedar vacío (recibido {v:g})")
-    gr = goals.get("future_growth_pct") if system_type == "off_grid" else None
+    gr = goals.get("future_growth_pct")
     if gr is not None and not (0.0 <= gr <= 200.0):
         errors.append(f"future_growth_pct: el crecimiento futuro debe estar entre 0 y 200 % o quedar vacío (recibido {gr:g})")
     soc_t = goals.get("typical_min_soc_pct") if system_type == "off_grid" else None
@@ -573,11 +585,13 @@ def _apply_reliability(band: dict, goals: dict, inputs: dict) -> dict:
 
 
 def _apply_grid_zero_climate(band: dict, goals: dict, inputs: dict) -> dict:
-    """Grid Zero with the zone's real weather: each column's array is the smallest one whose kWh reduction reaches that column's target
-    when the site's load is replayed hour by hour against 5 years of sun with zero export (`fleet_simulation.grid_zero_size`). The formula
-    model assumes every kWh produced up to the daytime consumption is used, which is true only if production and use coincide hour by
-    hour; the hourly replay does not assume that. Replaces the column's kWp, inverter and reduction and adds `climate` to it. No
-    history for the zone -> band unchanged."""
+    """Grid Zero with the zone's real weather, the site's load replayed hour by hour against 5 years of sun with zero export
+    (`fleet_simulation.grid_zero_size`). The three columns mean the same as in Off-Grid (Oscar, 2026-12-08):
+      Mínimo — the smallest array that reaches the reduction goal in an average year: the budget option.
+      Óptimo — reaches it even in the worst of the years, and at least +15 % over Mínimo.
+      Máximo — the Óptimo array for today's consumption x "crecimiento futuro".
+    Each column gets `climate` (what it delivers with today's load) and `check` (the test it is judged by). No history for the zone ->
+    band unchanged (the monthly-average formula, goal -10 / goal / +10 points)."""
     try:
         from calculations import fleet_simulation as fs
 
@@ -588,61 +602,123 @@ def _apply_grid_zero_climate(band: dict, goals: dict, inputs: dict) -> dict:
         daily = float(inputs["avg_kwh_month"]) / 30.4
         ratio = float(goals["max_dc_ac_ratio"])
         cap = goals.get("max_system_kwp")
+        base = band["optimo"]
+        goal = float(base["reduction_target_pct"])
+        eff = min(goal, float(base["ceiling_pct"]))
+        growth = _growth_factor(goals, inputs)
+        mean_r = fs.grid_zero_size(ds, zone, daily, eff, ratio, "mean")
+        worst_r = fs.grid_zero_size(ds, zone, daily, eff, ratio, "worst")
+        if not (mean_r and worst_r):
+            return band
+        k_min = mean_r["kwp"]
+        k_opt = max(worst_r["kwp"], k_min * OPTIMO_MIN_STEP) if mean_r["reached"] else k_min
+        sizes = {"piso": k_min, "optimo": k_opt, "techo": k_opt * growth}
         out = {}
-        for name, col in band.items():
-            eff = min(float(col["reduction_target_pct"]), float(col["ceiling_pct"]))
-            r = fs.grid_zero_size(ds, zone, daily, eff, ratio)
-            if r is None:
-                return band
-            kwp, capped = r["kwp"], False
-            if cap is not None and kwp > float(cap):
-                kwp, capped = float(cap), True
-                r = {**r, **(fs.grid_zero_reduction(ds, zone, daily, kwp, ratio) or {})}
-            out[name] = {**col, "system_kw": kwp, "inverter_kw": kwp / ratio, "reduction_pct": r["mean_pct"], "capped_by_max_kwp": capped,
-                         "climate": {"worst_pct": r["worst_pct"], "use_pct": r["use_pct"], "zone_label": r["zone_label"], "years": r["years"],
-                                     "reached": r["reached"] and not capped, "formula_kwp": col["system_kw"]}}
+        for name, kwp in sizes.items():
+            capped = cap is not None and kwp > float(cap)
+            kwp = float(cap) if capped else kwp
+            r = fs.grid_zero_reduction(ds, zone, daily, kwp, ratio) or {}
+            if name == "piso":
+                chk = {"basis": "mean", "value": r.get("mean_pct")}
+            elif name == "optimo":
+                chk = {"basis": "worst", "value": r.get("worst_pct")}
+            else:
+                g = fs.grid_zero_reduction(ds, zone, daily * growth, kwp, ratio) or {}
+                chk = {"basis": "worst_growth", "value": g.get("worst_pct"), "growth_pct": (growth - 1.0) * 100.0}
+            chk["target"] = eff
+            chk["met"] = chk["value"] is not None and chk["value"] >= eff - 0.05
+            out[name] = {**base, "system_kw": kwp, "inverter_kw": kwp / ratio, "reduction_pct": r.get("mean_pct"), "capped_by_max_kwp": capped,
+                         "check": chk,
+                         "climate": {"worst_pct": r.get("worst_pct"), "use_pct": r.get("use_pct"), "zone_label": r.get("zone_label") or mean_r.get("zone_label"),
+                                     "years": r.get("years") or mean_r.get("years"), "reached": mean_r["reached"] and not capped,
+                                     "formula_kwp": base["system_kw"]}}
         return out
     except Exception:                                   # noqa: BLE001 — best-effort, Objetivos never breaks on it
         return band
 
 
-def _apply_hybrid_reliability(band: dict, goals: dict, inputs: dict) -> dict:
-    """Hybrid goals "cortes de red que aguanta" / "noches que cubre": each column's battery grows, when needed, to the smallest bank that
-    meets them with the real weather of the site's zone (5 years) and the fleet's real grid outages (`fleet_simulation.hybrid_battery_for`).
-    Piso / Óptimo / Techo ask 5 points less / the goal / 5 points more. The formula battery is the floor and the panels are untouched
-    (the grid is the fallback, so panels are an energy-savings question). Adds `rel_goal` to each column; nothing set / no zone history
-    / too few real outages -> band unchanged."""
-    out_goal, night_goal = goals.get("outage_cover_pct"), goals.get("night_cover_pct")
-    if not (out_goal or night_goal):
-        return band
-    try:
-        from calculations import fleet_simulation as fs
+HYBRID_OPTIMO_STEP_PTS = 5.0      # Óptimo asks this many more points of outages (and nights) than the goal: margin for the long ones
 
-        ds = fs.get_dataset()
-        zone = fs.nearest_zone(ds, inputs.get("site_lat"), inputs.get("site_lon")) if ds else None
-        if not (zone and ds.get("k") and ds.get("hybrid")):
-            return band
-        len_m, wid_m, packing = dt.roof_geometry(goals)
-        cap = dt.roof_capacity_kwp(goals.get("roof_area_m2"), goals.get("roof_panel_w"), len_m, wid_m, packing)
-        kwp = float(band["optimo"]["system_kw"])
-        kwp = min(kwp, float(cap)) if cap else kwp
-        step = {"piso": -5.0, "optimo": 0.0, "techo": 5.0}
-        targets = {n: {"outage_pct": None if not out_goal else min(99.0, max(50.0, float(out_goal) + d)),
-                       "night_pct": None if not night_goal else min(99.0, max(50.0, float(night_goal) + d))} for n, d in step.items()}
-        res = fs.hybrid_battery_for(ds, zone, float(inputs["critical_daily_kwh"]), kwp, float(goals.get("reserve_soc_pct") or 30.0), targets)
-    except Exception:                                   # noqa: BLE001 — best-effort, Objetivos never breaks on it
-        return band
-    if not res:
-        return band
-    out, floor = {}, 0.0
-    for name in ("piso", "optimo", "techo"):
-        col, r = dict(band[name]), res[name]
-        from_kwh = col["battery_nominal_kwh"]
-        floor = max(floor, from_kwh, r["kwh"])          # keeps Piso <= Óptimo <= Techo
-        col["battery_nominal_kwh"] = floor
-        col["rel_goal"] = {**r, "outage_target": targets[name]["outage_pct"], "night_target": targets[name]["night_pct"],
-                           "from_kwh": from_kwh, "to_kwh": floor, "raised": floor > from_kwh + 1e-9}
+
+def _apply_hybrid_reliability(band: dict, goals: dict, inputs: dict) -> dict:
+    """Hybrid scenarios, same meaning as Off-Grid's (Oscar, 2026-12-08):
+      Mínimo — the user's goals, just met: the panels the kWh-reduction / coverage goal asks for and the smallest battery that meets the
+               outage / night goals (real weather of the zone + the fleet's real grid outages; without them, the backup / cycling-night
+               formulas). The budget option.
+      Óptimo — margin for long outages and bad stretches: the battery for the goal + 5 points, and at least +15 % over Mínimo; panels grow
+               in the same proportion (a bigger bank has to be recharged).
+      Máximo — Óptimo x "crecimiento futuro" (panels and battery), checked with that much more critical load.
+    The inverter keeps the Mínimo <= Óptimo <= Máximo order and Máximo carries the grown peak. Adds `rel_goal` (simulation results, when
+    the zone and the outages allow) and `check` to each column; `growth_pct` to Máximo."""
+    out_goal, night_goal, red_goal = goals.get("outage_cover_pct"), goals.get("night_cover_pct"), goals.get("reduction_target_pct")
+    growth = _growth_factor(goals, inputs)
+    opt0 = band["optimo"]
+    kwp_min = float(opt0["system_kw"])
+    b_formula = float(opt0["battery_nominal_kwh"] or 0.0)
+    crit = float(inputs["critical_daily_kwh"])
+    reserve = float(goals.get("reserve_soc_pct") or 30.0)
+    len_m, wid_m, packing = dt.roof_geometry(goals)
+    cap = dt.roof_capacity_kwp(goals.get("roof_area_m2"), goals.get("roof_panel_w"), len_m, wid_m, packing)
+
+    def _sim_kwp(k):
+        return min(k, float(cap)) if cap else k
+
+    def _clip(x):
+        return None if not x else min(99.0, max(50.0, float(x)))
+
+    targets = {"piso": {"outage_pct": _clip(out_goal), "night_pct": _clip(night_goal)},
+               "optimo": {"outage_pct": _clip(out_goal and float(out_goal) + HYBRID_OPTIMO_STEP_PTS),
+                          "night_pct": _clip(night_goal and float(night_goal) + HYBRID_OPTIMO_STEP_PTS)}}
+    targets["techo"] = dict(targets["optimo"])
+    fs = ds = zone = res = None
+    if out_goal or night_goal:
+        try:
+            from calculations import fleet_simulation as fs
+
+            ds = fs.get_dataset()
+            zone = fs.nearest_zone(ds, inputs.get("site_lat"), inputs.get("site_lon")) if ds else None
+            if zone and ds.get("k") and ds.get("hybrid"):
+                res = fs.hybrid_battery_for(ds, zone, crit, _sim_kwp(kwp_min), reserve,
+                                            {n: targets[n] for n in ("piso", "optimo")})
+        except Exception:                               # noqa: BLE001 — best-effort, Objetivos never breaks on it
+            res = None
+    b_min = res["piso"]["kwh"] if res else b_formula     # with real outages the formulas (backup / cycling nights) no longer set the size
+    b_need = max(b_min, res["optimo"]["kwh"]) if res else b_min
+    f = max(OPTIMO_MIN_STEP, b_need / b_min if b_min > 0 else 1.0)
+    sizes = {"piso": (kwp_min, b_min), "optimo": (kwp_min * f, b_min * f), "techo": (kwp_min * f * growth, b_min * f * growth)}
+
+    evals = None
+    if res:
+        try:
+            now = fs.hybrid_evaluate(ds, zone, crit, [(_sim_kwp(sizes[n][0]), sizes[n][1]) for n in ("piso", "optimo")], reserve)
+            grown = fs.hybrid_evaluate(ds, zone, crit * growth, [(_sim_kwp(sizes["techo"][0]), sizes["techo"][1])], reserve)
+            evals = {"piso": now[0], "optimo": now[1], "techo": grown[0]} if now and grown else None
+        except Exception:                               # noqa: BLE001
+            evals = None
+
+    deliverable = (float(opt0["target_daily_generation_kwh"]) / kwp_min) if kwp_min > 0 else 0.0
+    out = {}
+    for name, (kwp, batt) in sizes.items():
+        col = dict(band[name])
+        src = opt0
+        col["system_kw"], col["battery_nominal_kwh"] = kwp, batt
+        col["target_daily_generation_kwh"] = kwp * deliverable
+        col["pv_driven_by"], col["battery_driven_by"] = src.get("pv_driven_by"), src.get("battery_driven_by")
+        col["kwh_reduction_pct_at_size"] = dt.hybrid_reduction_pct(kwp, deliverable, crit, float(inputs["whole_home_daily_kwh"]) * 30.4,
+                                                                    float(src["assumptions"]["daytime_fraction"])) if deliverable > 0 else src["kwh_reduction_pct_at_size"]
+        col["assumptions"] = src["assumptions"]
+        col["check"] = {"reduction_goal": red_goal, "growth_pct": (growth - 1.0) * 100.0 if name == "techo" else None}
+        if evals:
+            e = evals[name]
+            t = targets[name]
+            met = all(v is None or (e[key] is not None and e[key] >= v - 0.5)
+                      for key, v in (("outage_cover_pct", t["outage_pct"]), ("nights_ok_pct", t["night_pct"])))
+            col["rel_goal"] = {**e, "outage_target": t["outage_pct"], "night_target": t["night_pct"], "met": met,
+                               "from_kwh": b_formula, "to_kwh": batt, "raised": batt > b_formula + 1e-9,
+                               "growth_pct": col["check"]["growth_pct"]}
         out[name] = col
+    out["optimo"]["inverter_kw"] = max(out["optimo"]["inverter_kw"], out["piso"]["inverter_kw"])
+    out["techo"]["inverter_kw"] = max(out["techo"]["inverter_kw"], out["optimo"]["inverter_kw"] * growth)
     return out
 
 
@@ -765,6 +841,13 @@ def _block(system_type: str, goals: dict, assumptions: dict, inputs: dict, dayti
             {"label": "Reducción de kWh que entrega", "unit": "%", "values": [_fmt(c["reduction_pct"]) for c in cols]},
         ]
         clim = band["optimo"].get("climate")
+        if all(c.get("check") for c in cols):
+            chk = [c["check"] for c in cols]
+            gpct = _fmt(chk[2].get("growth_pct"), 0)
+            rows += [{"label": "Reducción con la que se prueba cada columna", "unit": "%", "values": [_fmt(k["value"]) for k in chk],
+                      "met": [k["met"] for k in chk], "goal": [_fmt(chk[1]["target"], 0)] * 3,
+                      "legend": (f"✓ llega a la meta de {_fmt(chk[1]['target'], 0)} %: en un año promedio (Mínimo) · en el peor de los {_yrs()} (Óptimo) · "
+                                 f"en el peor año con {gpct} % más consumo (Máximo)")}]
         if all(c.get("climate") for c in cols):
             rows += [{"label": f"Peor de los {_yrs()}", "unit": "%", "values": [_fmt(c["climate"]["worst_pct"]) for c in cols], "sub": "extra"},
                      {"label": "Parte de lo que producen los paneles que se aprovecha", "unit": "%",
@@ -780,8 +863,16 @@ def _block(system_type: str, goals: dict, assumptions: dict, inputs: dict, dayti
             notes.append("Con el clima y los consumos reales ni el arreglo más grande de la simulación llega a la meta: baja la meta.")
         if band["optimo"]["capped_by_max_kwp"]:
             notes.append("El tope de tamaño limita el sistema; la reducción mostrada es la que entrega ese tope.")
-        return {"rows": rows, "notes": notes, "headline": notes[0], "warnings": notes[2:],
-                "details": [notes[1]]}
+        avg = float(inputs["avg_kwh_month"])
+        summary = [("Consumo", f"{_fmt(avg, 0)} kWh/mes"), ("Meta", f"{_fmt(float(goals['reduction_target_pct']), 0)} % menos kWh"),
+                   ("Máximo sin baterías", f"{_fmt(band['optimo']['ceiling_pct'], 0)} %")]
+        if clim:
+            summary.append(("Clima", f"{clim['zone_label']} ({clim['years']} años)"))
+        rule = ("Regla de diseño: Mínimo es el arreglo más chico que llega a la meta en un año promedio; Óptimo llega también en el peor año y es "
+                f"al menos 15 % más grande que el Mínimo; Máximo es el Óptimo con {_fmt((_growth_factor(goals, inputs) - 1) * 100, 0)} % más consumo. "
+                "Sin baterías y sin exportar, cada panel extra se aprovecha menos.") if band["optimo"].get("check") else ""
+        return {"rows": rows, "notes": notes, "headline": notes[0] + (" " + rule if rule else ""), "warnings": notes[2:],
+                "details": [notes[1]] + ([rule] if rule else []), "summary": summary}
 
     tier = goal_obj
     if system_type == "off_grid":
@@ -865,12 +956,22 @@ def _block(system_type: str, goals: dict, assumptions: dict, inputs: dict, dayti
         {"label": "Inversor (potencia AC, en isla)", "unit": "kW", "values": [_fmt(c["inverter_kw"]) for c in cols], "key": "inverter"},
         {"label": "Reducción de kWh que entrega", "unit": "%", "values": [_fmt(c["kwh_reduction_pct_at_size"]) for c in cols]},
     ]
+    red_goal = goals.get("reduction_target_pct")
+    if red_goal:
+        rows[-1] = {**rows[-1], "met": [c["kwh_reduction_pct_at_size"] >= float(red_goal) - 0.5 for c in cols], "goal": [_fmt(float(red_goal), 0)] * 3,
+                    "legend": f"✓ entrega la meta de reducción de {_fmt(float(red_goal), 0)} % del consumo."}
     rel = all(c.get("rel_goal") for c in cols)
+    gpct = _fmt((cols[2].get("check") or {}).get("growth_pct") or 0, 0)
     if rel:
-        if goals.get("outage_cover_pct"):
-            rows.append({"label": f"Cortes de red que aguanta (clima real de {_yrs()})", "unit": "%", "values": [_fmt(c["rel_goal"]["outage_cover_pct"], 0) for c in cols]})
-        if goals.get("night_cover_pct"):
-            rows.append({"label": f"Noches que cubre (clima real de {_yrs()})", "unit": "%", "values": [_fmt(c["rel_goal"]["nights_ok_pct"], 0) for c in cols]})
+        for key, tkey, label in (("outage_cover_pct", "outage_target", "Cortes de red que aguanta"), ("nights_ok_pct", "night_target", "Noches que cubre")):
+            if cols[1]["rel_goal"].get(tkey) is None:
+                continue
+            tg = [c["rel_goal"][tkey] for c in cols]
+            rows.append({"label": label, "unit": "%", "values": [_fmt(c["rel_goal"][key], 0) for c in cols],
+                         "met": [c["rel_goal"][key] is not None and c["rel_goal"][key] >= t - 0.5 for c, t in zip(cols, tg)],
+                         "goal": [_fmt(t, 0) for t in tg],
+                         "legend": (f"✓ cumple la meta de esa columna: {_fmt(tg[0], 0)} % (Mínimo) · {_fmt(tg[1], 0)} % (Óptimo) · "
+                                    f"{_fmt(tg[2], 0)} % con {gpct} % más consumo (Máximo). Con {_yrs()} de clima real y los cortes reales de la flota.")})
     roof_row, roof_notes, roof_warn = _roof_rows_notes(cols, goals, inputs, None)
     if roof_row:
         rows[1:1] = roof_row
@@ -892,11 +993,13 @@ def _block(system_type: str, goals: dict, assumptions: dict, inputs: dict, dayti
         rg = band["optimo"]["rel_goal"]
         want = " y ".join(t for t in (f"aguantar {_fmt(rg['outage_target'], 0)} % de los cortes de red" if rg["outage_target"] else "",
                                       f"cubrir {_fmt(rg['night_target'], 0)} % de las noches" if rg["night_target"] else "") if t)
-        rel_text = (f"Meta: {want}, con el clima real de {rg['zone_label']} ({rg['years']} años) y los cortes reales de la flota. "
-                    + (f"La batería sube de {_fmt(rg['from_kwh'])} a {_fmt(rg['to_kwh'])} kWh (punto óptimo)." if rg["raised"]
-                       else f"La batería de la fórmula ({_fmt(rg['from_kwh'])} kWh) ya lo cumple."))
+        rel_text = (f"Meta del punto óptimo: {want}, con el clima real de {rg['zone_label']} ({rg['years']} años) y los cortes reales de la flota. ")
         if not all(c["rel_goal"]["met"] for c in cols):
             rel_warn.append("Con las baterías de la búsqueda no se llega a la meta de cortes o noches en algún escenario: baja la meta o revisa la reserva de SoC.")
+    rel_text += ("Regla de diseño: Mínimo cumple justo las metas (paneles para la reducción pedida y "
+                 + ("la batería más chica que aguanta los cortes pedidos); " if rel else "la batería de las noches de respaldo); ")
+                 + "Óptimo " + (f"pide {_fmt(HYBRID_OPTIMO_STEP_PTS, 0)} puntos más y " if rel else "")
+                 + f"es al menos 15 % más grande, con paneles y batería creciendo juntos; Máximo es el Óptimo con {gpct} % más consumo.")
     warnings = ([roof_warn] if roof_warn else []) + rel_warn + [n for n in notes if n.startswith("Cobertura ") and "no exporta" in n]
     details = [n for n in notes[n_roof + 1:] if n not in warnings] + list(roof_notes[:1])
     summary = [("Carga crítica", f"{_fmt(inputs['critical_daily_kwh'])} kWh/día"), ("Pico", f"{_fmt(inputs['critical_peak_kw'])} kW · {_basis_label(inputs)}"),

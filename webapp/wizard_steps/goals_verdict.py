@@ -72,11 +72,14 @@ def _sim_rows(sc: dict) -> list[dict]:
                              note=f"Sin tocar el margen de {sc['reserve_pct']:.0f} % harían falta {sc['battery_min_reserve']:.0f} kWh." if sc.get("battery_min_reserve") else ""))
         return rows
     wx = f"{sc['years']} años de clima real de {sc['zone_label']}" if sc.get("zone_label") else f"{sc['scenarios']} escenarios con clima y consumos reales"
-    rows = [_row("Noches cubiertas", f"{sc['nights_ok_pct']:.0f} %", f"≥ {sc['night_target']:.0f} %", ok(sc["nights_ok_pct"] >= sc["night_target"]), source=src,
-                 note=f"{wx}.")]
+    more = f" Con {sc['growth_pct']:.0f} % más consumo (escenario Máximo)." if sc.get("growth_pct") else ""
+    judge_night = sc.get("judge_night", True)
+    rows = [_row("Noches cubiertas", f"{sc['nights_ok_pct']:.0f} %", f"≥ {sc['night_target']:.0f} %" if judge_night else "—",
+                 ok(sc["nights_ok_pct"] >= sc["night_target"] - 0.5) if judge_night else "info", source=src, note=f"{wx}.{more}")]
     if sc.get("outage_cover_pct") is not None:
-        rows.append(_row("Cortes de red que aguanta", f"{sc['outage_cover_pct']:.0f} %", f"≥ {sc['outage_target']:.0f} %", ok(sc["outage_cover_pct"] >= sc["outage_target"]), source=src,
-                         note=f"Con {wx} y los cortes reales de la flota." if sc.get("zone_label") else ""))
+        rows.insert(0, _row("Cortes de red que aguanta", f"{sc['outage_cover_pct']:.0f} %", f"≥ {sc['outage_target']:.0f} %",
+                            ok(sc["outage_cover_pct"] >= sc["outage_target"] - 0.5), source=src,
+                            note=(f"Con {wx} y los cortes reales de la flota.{more}" if sc.get("zone_label") else more.strip())))
     rows.append(_row("Carga que sigues comprando a la red", f"{sc['import_pct']:.0f} %", "—", "info", source=src,
                      note=f"Real típico ≈ {sc['import_pct_adj']:.0f} %." if sc.get("import_pct_adj") is not None else ""))
     return rows

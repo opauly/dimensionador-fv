@@ -877,6 +877,32 @@ def hybrid_battery_for(ds: dict, zone: str, critical_daily_kwh: float, kwp: floa
     return out
 
 
+def hybrid_evaluate(ds: dict, zone: str, critical_daily_kwh: float, pairs: list[tuple[float, float]], reserve_pct: float) -> list[dict] | None:
+    """For each (kWp, battery kWh): share of the fleet's real grid outages the battery outlasts and share of nights it carries to sunrise,
+    with the zone's multi-year weather. None when the simulation cannot run (no outage data, no zone history...)."""
+    hyb, k = ds.get("hybrid"), ds.get("k")
+    sc = _scenarios(ds, zone)
+    if hyb is None or not k or not sc or sc.get("zone") != zone or critical_daily_kwh <= 0 or not pairs:
+        return None
+    durations = hyb["outages"]["hours"]
+    if len(durations) < MIN_OUTAGES:
+        return None
+    key = ("eval", id(ds), zone, round(critical_daily_kwh, 2), round(reserve_pct, 1), tuple((round(a, 2), round(b, 2)) for a, b in pairs))
+    if key in _HYB_CACHE:
+        return _HYB_CACHE[key]
+    reserve = float(min(max(reserve_pct, PHYSICAL_FLOOR_PCT), 60.0))
+    kwp = np.array([max(0.01, float(a)) for a, _ in pairs])
+    batt = np.array([max(0.01, float(b)) for _, b in pairs])
+    run = _run_hybrid(sc, k, critical_daily_kwh, kwp, batt, reserve, keep_state=True)
+    surv = _outage_survival(sc, critical_daily_kwh, batt, run["state"], run["counted_h"])
+    out = [{"outage_cover_pct": _coverage_pct(surv[i], durations), "nights_ok_pct": float(run["nights_ok_pct"][i]),
+            "zone_label": sc["zone_label"], "years": int(len(set(sc["years"])))} for i in range(len(pairs))]
+    if len(_HYB_CACHE) > 100:
+        _HYB_CACHE.clear()
+    _HYB_CACHE[key] = out
+    return out
+
+
 # ── grid zero (no battery, no export) ────────────────────────────────────
 
 _GZ_CACHE: dict = {}
@@ -930,16 +956,17 @@ def grid_zero_reduction(ds: dict, zone: str, daily_kwh: float, kwp: float, dc_ac
             "zone_label": cur["zone_label"], "years": cur["years"]}
 
 
-def grid_zero_size(ds: dict, zone: str, daily_kwh: float, target_pct: float, dc_ac_ratio: float) -> dict | None:
-    """Smallest array (kWp) whose 5-year average reduction reaches `target_pct`; `reached` is False when no array on the curve gets
-    there (the biggest one is returned with what it delivers)."""
+def grid_zero_size(ds: dict, zone: str, daily_kwh: float, target_pct: float, dc_ac_ratio: float, basis: str = "mean") -> dict | None:
+    """Smallest array (kWp) whose 5-year average reduction (`basis="mean"`) or worst-year reduction (`basis="worst"`) reaches
+    `target_pct`; `reached` is False when no array on the curve gets there (the biggest one is returned with what it delivers)."""
     cur = grid_zero_curve(ds, zone, dc_ac_ratio)
     if cur is None or daily_kwh <= 0:
         return None
-    idx = np.where(cur["mean"] >= target_pct)[0]
+    y = cur["worst"] if basis == "worst" else cur["mean"]
+    idx = np.where(y >= target_pct)[0]
     if len(idx):
         i = int(idx[0])
-        x = float(np.interp(target_pct, [cur["mean"][max(i - 1, 0)], cur["mean"][i]], [cur["x"][max(i - 1, 0)], cur["x"][i]])) if i > 0 else float(cur["x"][0])
+        x = float(np.interp(target_pct, [y[max(i - 1, 0)], y[i]], [cur["x"][max(i - 1, 0)], cur["x"][i]])) if i > 0 else float(cur["x"][0])
         reached = True
     else:
         x, reached = float(cur["x"][-1]), False
