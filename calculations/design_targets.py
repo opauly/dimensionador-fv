@@ -95,10 +95,10 @@ def pv_sizing(
 
 # Roof capacity. How many panels fit = usable roof area / the footprint of one panel (its real length x width). Only part of a
 # roof plane can take panels (edges / setbacks, vents, skylights, shading, access), hence the usable share. All three are
-# Objetivos goals the user can edit; these are the first-pass defaults (a ~620 W module is about 2.2 x 1.15 m).
-ROOF_DEFAULT_PANEL_LEN_M = 2.2
-ROOF_DEFAULT_PANEL_WID_M = 1.15
-ROOF_DEFAULT_PACKING_PCT = 85.0
+# Objetivos goals the user can edit; these are the first-pass defaults (catalog 620 W modules are about 2.38 x 1.134 m).
+ROOF_DEFAULT_PANEL_LEN_M = 2.38
+ROOF_DEFAULT_PANEL_WID_M = 1.134
+ROOF_DEFAULT_PACKING_PCT = 80.0
 
 
 def roof_geometry(goals: dict | None) -> tuple[float, float, float]:

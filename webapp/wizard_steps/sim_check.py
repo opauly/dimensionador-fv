@@ -7,7 +7,9 @@ from webapp.wizard_steps import s6_objetivos
 
 
 def build(blob: dict, facts: dict) -> dict | None:
-    """`facts`: system_kw (installed array, kWp) and battery_installed_kwh. None when there is nothing to test."""
+    """`facts`: system_kw (installed array, kWp), battery_installed_kwh and optional `tier` ("piso" / "optimo" / "techo", default
+    "optimo"): the share of the fleet's load patterns the design must serve (fleet_simulation.TIER_SHARE_PCT). None when there is
+    nothing to test."""
     try:
         from calculations import fleet_simulation as fs
 
@@ -58,12 +60,20 @@ def build(blob: dict, facts: dict) -> dict | None:
             goal_days = sp["goals"].get("max_fail_days_year")
             if goal_days:                               # the zone's 5 real years replace the fleet window as the verdict
                 zone = fs.nearest_zone(ds, (blob.get("site") or {}).get("lat"), (blob.get("site") or {}).get("lon"))
-                zev = fs.evaluate_zone(ds, zone, daily, kwp, batt) if zone else None
+                # Mínimo: half of the fleet's load patterns; Óptimo: 3 in 4; Máximo: the Óptimo rule with the "crecimiento futuro" load
+                # (s6_objetivos._apply_reliability, Oscar 2026-12-08).
+                tier = facts.get("tier") or "optimo"
+                share = fs.TIER_SHARE_PCT["piso" if tier == "piso" else "optimo"]
+                growth = s6_objetivos._growth_factor(sp["goals"], inputs) if tier == "techo" else 1.0
+                zev = fs.evaluate_zone(ds, zone, daily * growth, kwp, batt, share_pct=share, goal_days=float(goal_days), goal_worst=0.0) if zone else None
+                if zev:
+                    zev = {**zev, "growth_pct": (growth - 1.0) * 100.0}
             if zev:
-                days_ok = zev["days_year"] <= float(goal_days) + 1e-9
+                days_ok = (zev["served_pct"] or 0.0) >= zev["share_pct"] - 1e-9
                 fails = [] if days_ok else ["los días al año sin cubrir"]
                 c = {**c, "soc_typ_pct": zev["soc_typ_pct"]}
                 out.update(days_year=zev["days_year"], days_year_worst=zev["days_year_worst"], days_target=float(goal_days),
+                           served_pct=zev["served_pct"], share_pct=zev["share_pct"], patterns=zev["patterns"], growth_pct=zev["growth_pct"],
                            zone_label=zev["zone_label"], years=zev["years"])
             out.update(ok=not fails, fails=fails, fail_pct=c["fail_pct_physical"], fail_target=fs.TARGET_FAIL_PCT,
                        reserve_days_pct=c["fail_pct_reserve"], streak=c["streak_p90"], soc_typ_pct=c.get("soc_typ_pct"),

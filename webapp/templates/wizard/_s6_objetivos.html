@@ -37,6 +37,25 @@
 .obj-note { font-size:0.78rem; color:#6b7280; margin:3px 0; }
 .obj-warn { font-size:0.82rem; color:#92400e; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:7px 10px; margin:10px 0; }
 .obj-ok { font-size:0.8rem; color:#166534; }
+.obj-sum { display:flex; flex-wrap:wrap; gap:6px 18px; margin:2px 0 10px; font-size:0.86rem; }
+.obj-sum .k { color:#6b7280; }
+.obj-spot th.fl, .obj-spot td.fl { background:#f5f9ff; color:#1d4ed8; border-left:2px solid #dbeafe; }
+.obj-chk { font-weight:700; margin-left:6px; } .obj-chk.ok { color:#16a34a; } .obj-chk.no { color:#dc2626; }
+.obj-i { color:#9ca3af; font-size:0.75rem; cursor:help; }
+.obj-info { position:relative; display:inline-block; margin-left:4px; color:#9ca3af; font-size:0.8rem; cursor:pointer; outline:none; font-weight:400; }
+.obj-info:hover, .obj-info:focus { color:var(--navy, #1e3a5f); }
+.obj-tip { display:none; position:absolute; z-index:30; left:-8px; top:1.5em; width:300px; background:#fff; color:#374151;
+  border:1px solid #e5e7eb; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.12); padding:8px 10px; font-size:0.76rem; line-height:1.4;
+  text-align:left; white-space:normal; text-transform:none; letter-spacing:0; }
+.obj-info:hover .obj-tip, .obj-info:focus .obj-tip { display:block; }
+.obj-lrow { display:flex; align-items:center; }
+.obj-legend { font-size:0.74rem; color:#6b7280; margin:4px 0 0; }
+.obj-alerts { display:flex; flex-direction:column; gap:5px; margin-top:10px; }
+.obj-alert { font-size:0.83rem; border-radius:6px; padding:6px 10px; border:1px solid; }
+.obj-alert.warn { color:#92400e; background:#fffbeb; border-color:#fde68a; }
+.obj-alert.info { color:#1e40af; background:#eff6ff; border-color:#bfdbfe; }
+.obj-alert.sim { color:#374151; background:#f9fafb; border-color:#e5e7eb; }
+.obj-dh { font-weight:700; font-size:0.82rem; margin:12px 0 2px; }
 </style>
 
 <p class="card-note" style="margin:0 0 4px;"><b>Objetivos de diseño</b></p>
@@ -51,15 +70,15 @@
   <div class="obj-warn">Se muestran los objetivos sugeridos por defecto. Confírmalos o ajústalos para continuar.</div>
 {% endif %}
 
-{% if presets %}
+{% if fleet_toggle %}
 <div class="obj-presets">
-  <span class="obj-unit">Punto de partida:</span>
-  {% for p in presets %}
-    <button type="button" class="btn btn-outline {{ 'active' if p.active else '' }}"
-            hx-post="{{ url_for('wizard.paso6_objetivos_recalcular', vid=vid) }}" hx-vals='{"apply_preset": "{{ p.key }}"}'
-            hx-include="#s6-obj input, #s6-obj select" hx-target="#s6-obj" hx-swap="outerHTML">{{ p.label }}</button>
-  {% endfor %}
-  {% if preset == 'personalizado' %}<span class="obj-unit">· Personalizado</span>{% endif %}
+  <label style="font-size:13px;cursor:pointer;">
+    <input type="checkbox" {{ 'checked' if uses_fleet else '' }}
+           hx-post="{{ url_for('wizard.paso6_objetivos_recalcular', vid=vid) }}" hx-vals='{"apply_fleet": "{{ 'off' if uses_fleet else 'on' }}"}'
+           hx-include="#s6-obj input, #s6-obj select" hx-target="#s6-obj" hx-swap="outerHTML" hx-trigger="change">
+    <b>Usar datos reales de la flota</b></label>
+  <span class="obj-info" tabindex="0" aria-label="Más información">ⓘ<span class="obj-tip">{% if uses_fleet %}Con el clima real y los consumos de la flota: <b>Mínimo</b> cumple justo las metas · <b>Óptimo</b> agrega margen para días nublados y de mucho consumo · <b>Máximo</b> deja espacio para crecer.
+    {% else %}Cálculo teórico: las columnas salen de las fórmulas (días de autonomía, margen y cobertura FV).{% endif %}</span></span>
 </div>
 {% elif system_type == 'grid_zero' %}
 <div class="obj-presets">
@@ -71,7 +90,7 @@
 
 {% macro obj_field(f) %}
   <div class="obj-field">
-    <label class="flabel">{{ f.label }}</label>
+    <div class="obj-lrow"><label class="flabel">{{ f.label }}</label>{% if f.help %}<span class="obj-info" tabindex="0" aria-label="Más información">ⓘ<span class="obj-tip">{{ f.help }}</span></span>{% endif %}</div>
     <div class="obj-input">
       {% if f.kind == 'select' %}
         <select class="finput" name="g_{{ f.name }}">
@@ -85,41 +104,40 @@
       <span class="obj-unit">{{ f.unit }}</span>
     </div>
     {% if f.error %}<div class="obj-err">{{ f.error }}</div>{% endif %}
-    {% if f.help %}<div class="obj-help">{{ f.help }}</div>{% endif %}
   </div>
 {% endmacro %}
 <div class="obj-grid">
   {% for f in fields if not f.advanced %}{{ obj_field(f) }}{% endfor %}
 
+  {% if system_type in ('hybrid', 'off_grid') %}
+  <div class="obj-field">
+    <div class="obj-lrow"><label class="flabel">Pico para dimensionar el inversor</label><span class="obj-info" tabindex="0" aria-label="Más información">ⓘ<span class="obj-tip">«Medido en flota»: el pico más alto (promedio de 15 min) que muestran sitios reales con tu consumo, con margen (1 de cada 4 sitios por encima), sin bajar del equipo más grande. No incluye arranques de motores de segundos. «Cargas con factores de demanda»: suma las cargas, cada una con su factor. «Todo conectado a la vez»: suma simple de todas las cargas, sin factores (lo más conservador). El cableado y las protecciones siguen usando las cargas con factores.</span></span></div>
+    <div class="obj-input">
+      <select class="finput" name="a_peak_basis">
+        <option value="fleet" {{ 'selected' if assumptions.peak_basis == 'fleet' else '' }}>Medido en flota</option>
+        <option value="calculated" {{ 'selected' if assumptions.peak_basis not in ('fleet', 'connected') else '' }}>Cargas con factores de demanda</option>
+        <option value="connected" {{ 'selected' if assumptions.peak_basis == 'connected' else '' }}>Todo conectado a la vez</option>
+      </select>
+    </div>
+  </div>
+  {% endif %}
   {% if system_type == 'hybrid' %}
   <div class="obj-field">
-    <label class="flabel">Carga nocturna (18:00–06:00)</label>
+    <div class="obj-lrow"><label class="flabel">Carga nocturna (18:00–06:00)</label><span class="obj-info" tabindex="0" aria-label="Más información">ⓘ<span class="obj-tip">El dato que más pesa en la batería. 40% es la mediana de 9 sitios monitoreados (rango real 17–54%).</span></span></div>
     <div class="obj-input">
       <input class="finput" type="number" name="a_night_load_pct" step="5" min="5" max="95" value="{{ night_load_pct if night_load_pct is not none else '' }}">
       <span class="obj-unit">% del día</span>
     </div>
-    <div class="obj-help">El dato que más pesa en la batería. 40% es la mediana de 9 sitios monitoreados (rango real 17–54%).</div>
   </div>
   <div class="obj-field">
-    <label class="flabel">Pico para dimensionar el inversor</label>
-    <div class="obj-input">
-      <select class="finput" name="a_peak_basis">
-        <option value="fleet" {{ 'selected' if assumptions.peak_basis == 'fleet' else '' }}>Medido en flota</option>
-        <option value="calculated" {{ 'selected' if assumptions.peak_basis != 'fleet' else '' }}>Calculado (todo encendido)</option>
-      </select>
-    </div>
-    <div class="obj-help">«Medido en flota»: el pico que muestran sitios reales con tu consumo (con margen: 1 de cada 10 sitios por encima), sin bajar del equipo más grande y sin pasar del calculado. «Calculado» suma todas las cargas con su factor de demanda. El cableado y las protecciones siguen usando el calculado.</div>
-  </div>
-  <div class="obj-field">
-    <label class="flabel">Exportación de excedentes</label>
+    <div class="obj-lrow"><label class="flabel">Exportación de excedentes</label><span class="obj-info" tabindex="0" aria-label="Más información">ⓘ<span class="obj-tip">Si no exporta, el FV sobre ~1.75× la carga no se aprovecha.</span></span></div>
     <label style="font-size:13px;"><input type="checkbox" name="a_site_exports" {{ 'checked' if assumptions.site_exports_to_grid else '' }}> El sitio puede exportar</label>
-    <div class="obj-help">Si no exporta, el FV sobre ~1.75× la carga no se aprovecha.</div>
   </div>
   {% endif %}
 </div>
 
 {% if fields|selectattr('advanced')|list %}
-<details style="margin:6px 0 10px;"><summary style="cursor:pointer;font-size:12.5px;">Opciones avanzadas (se calculan solas; ajústalas solo si hace falta)</summary>
+<details style="margin:6px 0 10px;"><summary style="cursor:pointer;font-size:12.5px;">Opciones avanzadas{% if uses_fleet and system_type == 'off_grid' %} <span class="obj-unit">(con datos de la flota no cambian el tamaño)</span>{% else %} <span class="obj-unit">(se calculan solas)</span>{% endif %}</summary>
   <div class="obj-grid">{% for f in fields if f.advanced %}{{ obj_field(f) }}{% endfor %}</div>
 </details>
 {% endif %}
@@ -142,220 +160,163 @@
   {% if inputs_missing %}
     {% for m in inputs_missing %}<p class="wiz-error" style="margin:4px 0;">{{ m }}</p>{% endfor %}
   {% elif block %}
+    {% if block.summary %}
+      <div class="obj-sum">{% for k, v in block.summary %}<span><span class="k">{{ k }}</span> <b>{{ v }}</b></span>{% endfor %}</div>
+    {% else %}
+      <p class="obj-note" style="margin:0 0 6px;">{{ block.headline }}</p>
+    {% endif %}
+    {% set ref = fleet.ref if fleet else none %}
+    {% set sg = ref.suggestion if ref and ref.comparable and ref.suggestion else none %}
+    {% set iv = ref.inverter if ref and ref.inverter and ref.inverter.fit else none %}
     <table>
-      <thead><tr><th></th><th>Mínimo</th><th>Punto óptimo</th><th>Máximo</th></tr></thead>
+      <thead><tr><th></th><th>Mínimo</th><th>Punto óptimo</th><th>Máximo</th>
+        {% if sg %}<th class="fl" title="Rango típico (p25–p75) de los sistemas sanos de la flota con un consumo como este, medido con VRM">Flota real<br><span class="obj-unit" style="text-transform:none;letter-spacing:0;">sistemas parecidos</span></th>{% endif %}</tr></thead>
       <tbody>
         {% for r in block.rows %}
         <tr{% if r.sub %} class="sub {{ r.sub }}"{% endif %}>
-          <td>{% if r.sub %}↳ {% endif %}{{ r.label }}</td>
-          {% for v in r["values"] %}<td{% if loop.index == 2 %} class="mid"{% endif %}>{{ v }}{% if v != "—" %}<span class="u">{{ r.unit }}</span>{% endif %}</td>{% endfor %}
+          <td>{% if r.sub %}↳ {% endif %}{{ r.label }}{% if r.hint %}<span class="obj-info" tabindex="0" aria-label="Más información">ⓘ<span class="obj-tip">{{ r.hint }}</span></span>{% endif %}</td>
+          {% for v in r["values"] %}<td{% if loop.index == 2 %} class="mid"{% endif %}>{{ v }}{% if v != "—" %}<span class="u">{{ r.unit }}</span>{% endif %}{% if r.met %}{% set ok = r.met[loop.index0] %}<span class="obj-chk {{ 'ok' if ok else 'no' }}" title="Meta {{ r.goal[loop.index0] }} %">{{ '✓' if ok else '✗' }}</span>{% endif %}</td>{% endfor %}
+          {% if sg %}<td class="fl">
+            {%- if r.key == 'kwp' %}{{ '%.1f'|format(sg.kwp.p25) }}–{{ '%.1f'|format(sg.kwp.p75) }}<span class="u">kWp</span>
+            {%- elif r.key == 'battery' %}{{ '%.1f'|format(sg.battery_nominal_kwh.p25) }}–{{ '%.1f'|format(sg.battery_nominal_kwh.p75) }}<span class="u">kWh</span>
+            {%- elif r.key == 'inverter' and iv %}{{ '%.1f'|format(iv.inverter_kw.p25) }}–{{ '%.1f'|format(iv.inverter_kw.p75) }}<span class="u">kW</span>
+            {%- elif r.key %}—{% endif %}</td>{% endif %}
         </tr>
         {% endfor %}
       </tbody>
     </table>
-    <p class="obj-note" style="margin-top:8px;"><b>{{ block.headline }}</b></p>
-    {% for w in block.warnings %}<div class="obj-warn" style="margin:6px 0;">⚠ {{ w }}</div>{% endfor %}
-    <details style="margin-top:6px;"><summary style="cursor:pointer;font-size:12.5px;">Cómo se calculó</summary>
+        {% set goal_row = block.rows|selectattr('met')|list|first if block.rows|selectattr('met')|list else none %}
+    {% if goal_row %}<p class="obj-legend">✓ cumple la meta de esa columna: {{ goal_row.goal[0] }} % de los hogares (Mínimo) · {{ goal_row.goal[1] }} % (Óptimo) · {{ goal_row.goal[2] }} %{% if goal_row.growth %} con {{ goal_row.growth }} % más consumo{% endif %} (Máximo)</p>{% endif %}
+
+    <div class="obj-alerts">
+    {% for w in block.warnings %}<div class="obj-alert warn">⚠ {{ w }}</div>{% endfor %}
+    {% if fleet %}{% for a in fleet.alerts %}<div class="obj-alert info">ⓘ {{ a }}</div>{% endfor %}{% endif %}
+    {% set sm = fleet.sim if fleet else none %}
+    {% if sm %}
+      {% if sm.pending %}<div class="obj-alert sim">🔋 Simulación con tu consumo: se está preparando, recarga en un momento.</div>
+      {% elif not sm.unavailable %}
+        {% set fo = (sm.compare|selectattr('name', 'equalto', 'formula')|list|first) if sm.compare else none %}
+        {% if system_type == 'off_grid' %}
+          {% if sm.battery_min_physical %}
+          <div class="obj-alert sim">🔋 Simulación: batería mínima <b>{{ '%.0f'|format(sm.battery_min_physical) }} kWh</b> (usando el banco hasta 10 %)
+            · <b>{{ '%.0f'|format(sm.battery_min_reserve) if sm.battery_min_reserve else '—' }} kWh</b> sin tocar el margen de {{ '%.0f'|format(sm.reserve_pct) }} %{% if fo and fo.soc_typ_pct is defined and fo.soc_typ_pct is not none %}
+            · con {{ '%.0f'|format(fo.battery) }} kWh un día normal baja hasta <b>{{ '%.0f'|format(fo.soc_typ_pct) }} %</b>{% endif %}.</div>
+          {% else %}
+          <div class="obj-alert warn">🔋 Simulación: con {{ '%.1f'|format(sm.kwp) }} kWp ninguna batería alcanza; hacen falta más paneles (o menos consumo).</div>
+          {% endif %}
+        {% else %}
+          <div class="obj-alert sim">🔋 Simulación: batería mínima <b>{{ '%.0f'|format(sm.battery_min_nights) if sm.battery_min_nights else '—' }} kWh</b> para la noche{% if sm.outages.enough %}
+            · <b>{{ '%.0f'|format(sm.battery_min_backup) if sm.battery_min_backup else '—' }} kWh</b> para los cortes de red{% endif %}{% if fo %} (la recomendación da {{ '%.0f'|format(fo.battery) }} kWh){% endif %}.</div>
+        {% endif %}
+      {% endif %}
+    {% endif %}
+    </div>
+
+    <details style="margin-top:8px;"><summary style="cursor:pointer;font-size:12.5px;">Cómo se calculó</summary>
+      <p class="obj-note">{{ block.headline }}</p>
       <p class="obj-note">Bajo el <b>mínimo</b> las metas no se cumplen; sobre el <b>máximo</b> el equipo adicional ya es sobredimensionamiento.</p>
       {% for n in block.details %}<p class="obj-note">{{ n }}</p>{% endfor %}
+
+      {% if fleet %}
+      <p class="obj-dh">Flota real <span class="obj-tag measured">MEDIDO</span></p>
+      {% if ref.comparable %}
+        <p class="obj-note">{{ ref.comparable|length }} sistema(s) {{ 'aislados' if system_type == 'off_grid' else 'híbridos' }} ya instalados ({{ ref.verdicts.sano }} sano(s)).
+        {% if fleet.where %}{% set w = fleet.where %}Tu consumo ({{ '%.1f'|format(fleet.daily_kwh) }} kWh/día) está
+          {% if w.above %}por encima de todos (máximo {{ '%.0f'|format(w.max) }}){% elif w.below %}por debajo de todos (mínimo {{ '%.0f'|format(w.min) }}){% else %}en el percentil {{ '%.0f'|format(w.pct) }} (mediana {{ '%.0f'|format(w.median) }}, rango {{ '%.0f'|format(w.min) }}–{{ '%.0f'|format(w.max) }} kWh/día){% endif %}.{% endif %}
+        La columna «Flota real» es el rango típico (p25–p75) de los sistemas sanos, escalado a tu consumo.</p>
+        {% if sg %}
+          {% if sg.kwp_fit and sg.battery_fit %}
+          <p class="obj-note">Si el consumo se duplica, en la flota los paneles crecen ≈{{ '%.0f'|format(sg.kwp_fit.growth_per_doubling_pct) }} % y la batería ≈{{ '%.0f'|format(sg.battery_fit.growth_per_doubling_pct) }} %
+            (ajuste {{ '%.0f'|format(sg.kwp_fit.r2 * 100) }} % / {{ '%.0f'|format(sg.battery_fit.r2 * 100) }} %). Confianza <b>{{ sg.confidence }}</b>{% if sg.kwp_fit.extrapolated or sg.battery_fit.extrapolated %} — fuera del rango medido ({{ '%.0f'|format(sg.kwp_fit.load_min) }}–{{ '%.0f'|format(sg.kwp_fit.load_max) }} kWh/día){% endif %}.</p>
+          {% else %}
+          <p class="obj-note">Escalado por consumo: {{ '%.2f'|format(sg.kwp_per_kwh_day.median) }} kWp y {{ '%.2f'|format(sg.battery_per_kwh_day.median) }} kWh de batería por cada kWh/día.
+            Confianza <b>{{ sg.confidence }}</b> (n = {{ sg.n }}){% if sg.n < 3 %} — pocos datos: es una referencia, no una norma{% endif %}.</p>
+          {% endif %}
+        {% endif %}
+        {% if fleet.peak %}{% set pk = fleet.peak %}
+        <p class="obj-note">Pico: el mayor promedio de 15 min que muestran {{ pk.n }} sitios con tu consumo es ≈{{ '%.1f'|format(pk.max_typical_kw or pk.high_kw) }} kW (típico)
+          y {{ '%.1f'|format(pk.max_high_kw or pk.high_kw) }} kW con margen (1 de cada 4 sitios por encima){% if fleet.calc_peak_kw %}; tus cargas con factores de demanda suman {{ '%.1f'|format(fleet.calc_peak_kw) }} kW{% endif %}.
+          No incluye arranques de motores de segundos.{% if pk.inverter_over_max %} Los inversores de la flota son ~{{ '%.1f'|format(pk.inverter_over_max) }}× el máximo que han visto.{% endif %}
+          {% if pk.extrapolated %}<b>Tu consumo queda fuera del rango de la flota: es una extrapolación.</b>{% endif %}</p>
+        {% endif %}
+        {% if iv %}
+          <p class="obj-note">Inversor ({{ iv.n }} sistemas sanos): el pico medido equivale a {{ '%.0f'|format(iv.loading_pct.median) }} % del inversor instalado (p25–p75 {{ '%.0f'|format(iv.loading_pct.p25) }}–{{ '%.0f'|format(iv.loading_pct.p75) }} %).</p>
+        {% elif ref.inverter %}
+          <p class="obj-note">Inversor: {{ ref.inverter.n }} sistema(s) sano(s) con inversor y picos medidos; con menos de 4 no hay referencia de tamaño.
+            {% for x in ref.inverter.sites %}{{ '%.1f'|format(x.load) }} kWh/día → pico {{ '%.1f'|format(x.peak_kw) }} kW, inversor {{ '%.1f'|format(x.inverter_kw) }} kW ({{ '%.0f'|format(x.loading_pct) }}%){{ '; ' if not loop.last }}{% endfor %}.</p>
+        {% endif %}
+        {% if ref.anomaly_types %}
+          <p class="obj-note">Alertas vistas en estos sitios: {% for t, c in ref.anomaly_types.items() %}{{ t }} ({{ c }}){{ ', ' if not loop.last }}{% endfor %}.</p>
+        {% endif %}
+        <details style="margin-top:4px;"><summary style="cursor:pointer;font-size:12px;">Ver los sitios usados</summary>
+          <table style="margin-top:6px;">
+            <thead><tr><th>Sitio</th><th>kWh/día</th><th>kWp</th><th>Batería kWh</th><th>Inversor kW</th><th>Pico kW</th><th>% días &lt;20% SoC</th><th>Ciclos/día</th><th>Veredicto</th></tr></thead>
+            <tbody>{% for x in fleet.sites %}
+              <tr><td>{{ x.name }}</td><td>{{ '%.1f'|format(x.load) }}</td><td>{{ '%.1f'|format(x.kwp) if x.kwp else '—' }}</td>
+                  <td>{{ '%.1f'|format(x.battery) if x.battery else '—' }}</td><td>{{ '%.1f'|format(x.inverter) if x.inverter else '—' }}</td><td>{{ '%.1f'|format(x.peak_kw) if x.peak_kw else '—' }}</td><td>{{ '%.0f'|format(x.low_soc) if x.low_soc is not none else '—' }}</td>
+                  <td>{{ '%.2f'|format(x.cycles) if x.cycles is not none else '—' }}</td><td>{{ x.verdict }}</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </details>
+      {% else %}
+        <p class="obj-note">No hay sistemas {{ 'aislados' if system_type == 'off_grid' else 'híbridos' }} monitoreados con un consumo parecido con kWp, batería y días suficientes.</p>
+      {% endif %}
+      <p class="obj-note" style="opacity:.75;">Solo se usan sitios con kWp, batería y tipo de sistema registrados ({{ fleet.coverage.used }} en uso; {{ fleet.coverage.no_metadata }} sin esos datos{% if fleet.coverage.too_few_days %}, {{ fleet.coverage.too_few_days }} con menos de 30 días{% endif %}). Datos VRM desde mayo 2026. Muestra pequeña: sirve para contrastar, no para reemplazar.</p>
+
+      {% if sm and not sm.pending and not sm.unavailable %}
+      <p class="obj-dh">Simulación con tu consumo <span class="obj-tag calc">CALCULADO</span></p>
+      {% if system_type == 'off_grid' %}
+        {% if sm.compare %}
+        <table style="margin-top:4px;">
+          <thead><tr><th>Si instalas…</th><th>Batería</th><th>Días con apagón</th><th>Días que tocan el margen</th><th>Racha máx.</th><th>Nivel mínimo típico</th></tr></thead>
+          <tbody>{% for c in sm.compare %}
+            <tr><td>{{ 'Lo que da la recomendación' if c.name == 'formula' else 'Lo que usa la flota sana' }}</td>
+                <td>{{ '%.1f'|format(c.battery) }}<span class="u">kWh</span></td>
+                <td>{{ '%.1f'|format(c.fail_pct_physical) }} %</td><td>{{ '%.1f'|format(c.fail_pct_reserve) }} %</td>
+                <td>{{ '%.0f'|format(c.streak_p90) }} día(s)</td>
+                <td>{{ '%.0f'|format(c.soc_typ_pct) ~ ' %' if c.soc_typ_pct is defined and c.soc_typ_pct is not none else '—' }}</td></tr>{% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+        {% if sm.kwp_min %}<p class="obj-note">Paneles: con {{ '%.0f'|format(sm.kwp_min_for_battery) }} kWh de batería ya se cumple desde ≈{{ '%.1f'|format(sm.kwp_min) }} kWp.</p>{% endif %}
+        {% if sm.max_case %}<p class="obj-note">Con el consumo máximo declarado ({{ '%.1f'|format(sm.max_case.daily_kwh) }} kWh/día): batería mínima
+          {{ '%.0f'|format(sm.max_case.battery_min_physical) if sm.max_case.battery_min_physical else '—' }} kWh (hasta 10 %) /
+          {{ '%.0f'|format(sm.max_case.battery_min_reserve) if sm.max_case.battery_min_reserve else '—' }} kWh (sin tocar el margen).</p>{% endif %}
+      {% else %}
+        {% if sm.compare %}
+        <table style="margin-top:4px;">
+          <thead><tr><th>Si instalas…</th><th>Batería</th><th>Noches cubiertas</th><th>Cortes reales que aguanta</th><th>Red que sigues comprando</th></tr></thead>
+          <tbody>{% for c in sm.compare %}
+            <tr><td>{{ 'Lo que da la recomendación' if c.name == 'formula' else 'Lo que usa la flota sana' }}</td>
+                <td>{{ '%.1f'|format(c.battery) }}<span class="u">kWh</span></td>
+                <td>{{ '%.0f'|format(c.nights_ok_pct) }} %</td>
+                <td>{% if c.outage_cover_pct is not none %}{{ '%.0f'|format(c.outage_cover_pct) }} %{% else %}—{% endif %}</td>
+                <td>{{ '%.0f'|format(c.import_pct) }} %{% if c.import_pct_adj is not none %} <span class="obj-unit">(real típico ≈{{ '%.0f'|format(c.import_pct_adj) }} %)</span>{% endif %}</td></tr>{% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+        {% if sm.kwp_curve %}
+        <table style="margin-top:8px;">
+          <thead><tr><th>Paneles (con {{ '%.0f'|format(sm.kwp_curve_battery) }} kWh)</th><th>Red que sigues comprando</th><th>Noches cubiertas</th></tr></thead>
+          <tbody>{% for r in sm.kwp_curve %}
+            <tr{% if r.factor == 1.0 %} style="font-weight:600;"{% endif %}><td>{{ '%.1f'|format(r.kwp) }}<span class="u">kWp</span></td>
+                <td>{{ '%.0f'|format(r.import_pct) }} %</td><td>{{ '%.0f'|format(r.nights_ok_pct) }} %</td></tr>{% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+        <p class="obj-note">Metas: {{ '%.0f'|format(sm.night_target) }} % de las noches y {{ '%.0f'|format(sm.outage_target) }} % de los cortes reales.
+          {% if sm.outages.enough %}Cortes medidos: {{ sm.outages.n }} en {{ sm.outages.sites }} sitios (la mitad dura hasta {{ '%.1f'|format(sm.outages.median_h) }} h).{% else %}Solo hay {{ sm.outages.n }} cortes registrados; se necesitan 8 para calcular el respaldo.{% endif %}
+          {% if sm.gap_pts is not none %}La simulación es ideal: en la práctica la red aporta ≈{{ '%.0f'|format(sm.gap_pts) }} puntos más de la carga.{% endif %}</p>
+      {% endif %}
+      <p class="obj-note">Simulación: {{ sm.scenarios }} escenarios ({{ sm.locations }} ubicaciones × {{ sm.patterns }} patrones de consumo), {{ sm.days }} días-escenario entre
+        {{ sm.window[0].strftime('%d/%m/%Y') }} y {{ sm.window[1].strftime('%d/%m/%Y') }}. El veredicto final se ve en Equipos, con el equipo que elijas.</p>
+      {% endif %}
+      {% endif %}
     </details>
   {% else %}
     <p class="obj-note">Corrige los objetivos marcados para ver la recomendación.</p>
   {% endif %}
 </div>
-
-{% if fleet %}
-{% set ref = fleet.ref %}
-<div class="obj-real">
-<p class="obj-real-head">DATOS REALES DE LA FLOTA <span class="obj-unit">— sistemas monitoreados con VRM; de aquí salen las dos tarjetas de abajo</span></p>
-<div class="obj-spot obj-real-sec">
-  <p class="card-note" style="margin:0 0 6px;"><b>Qué usan los sistemas reales</b> <span class="obj-tag measured">MEDIDO</span>
-    <span class="obj-unit">— sistemas {{ 'aislados' if system_type == 'off_grid' else 'híbridos' }} ya instalados</span></p>
-  {% if ref.comparable %}
-    <p class="obj-note" style="margin-top:0;">{{ ref.comparable|length }} sistema(s) del mismo tipo ya instalados ({{ ref.verdicts.sano }} sano(s)). Qué usan ellos para un consumo como el tuyo ({{ '%.1f'|format(fleet.daily_kwh) }} kWh/día):</p>
-    {% if fleet.where %}{% set w = fleet.where %}
-    <p class="obj-note" style="margin-top:0;">
-      Tu consumo estimado ({{ '%.1f'|format(fleet.daily_kwh) }} kWh/día) está
-      {% if w.above %}<b>por encima de todos</b> los {{ w.n }} sitios medidos (máximo {{ '%.0f'|format(w.max) }}){% elif w.below %}<b>por debajo de todos</b> los {{ w.n }} sitios medidos (mínimo {{ '%.0f'|format(w.min) }}){% else %}en el <b>percentil {{ '%.0f'|format(w.pct) }}</b> de {{ w.n }} sitios medidos (mediana {{ '%.0f'|format(w.median) }}, rango {{ '%.0f'|format(w.min) }}–{{ '%.0f'|format(w.max) }} kWh/día){% endif %}.
-      {% if w.pct >= 90 or w.above %}Está en el extremo alto: conviene revisar si alguna carga pesa de más (horas de uso o factor de demanda).{% endif %}
-    </p>
-    {% endif %}
-    {% if ref.suggestion %}
-      {% set sg = ref.suggestion %}
-      <table>
-        <thead><tr><th></th><th>Fórmula (punto óptimo)</th><th>Sistemas sanos de la flota</th><th>Rango (p25–p75)</th></tr></thead>
-        <tbody>
-          <tr><td>Paneles (potencia DC)</td>
-              <td>{{ '%.1f'|format(fleet.formula.kwp) }}<span class="u">kWp</span></td>
-              <td class="mid">{{ '%.1f'|format(sg.kwp.median) }}<span class="u">kWp</span></td>
-              <td>{{ '%.1f'|format(sg.kwp.p25) }}–{{ '%.1f'|format(sg.kwp.p75) }}<span class="u">kWp</span></td></tr>
-          {% if fleet.roof_kwp %}{% set cap = fleet.roof_kwp %}
-          <tr class="sub ok"><td>↳ Caben en el techo</td>
-              <td>{{ '%.1f'|format([fleet.formula.kwp, cap]|min) }}<span class="u">kWp</span></td>
-              <td class="mid">{{ '%.1f'|format([sg.kwp.median, cap]|min) }}<span class="u">kWp</span></td>
-              <td>{% if sg.kwp.p25 >= cap %}{{ '%.1f'|format(cap) }}{% else %}{{ '%.1f'|format(sg.kwp.p25) }}–{{ '%.1f'|format([sg.kwp.p75, cap]|min) }}{% endif %}<span class="u">kWp</span></td></tr>
-          <tr class="sub extra"><td>↳ NO caben (necesitan espacio extra)</td>
-              <td>{% if fleet.formula.kwp > cap %}{{ '%.1f'|format(fleet.formula.kwp - cap) }}<span class="u">kWp</span>{% else %}—{% endif %}</td>
-              <td class="mid">{% if sg.kwp.median > cap %}{{ '%.1f'|format(sg.kwp.median - cap) }}<span class="u">kWp</span>{% else %}—{% endif %}</td>
-              <td>{% if sg.kwp.p75 > cap %}{{ '%.1f'|format([sg.kwp.p25 - cap, 0]|max) }}–{{ '%.1f'|format(sg.kwp.p75 - cap) }}<span class="u">kWp</span>{% else %}—{% endif %}</td></tr>
-          {% endif %}
-          <tr><td>Batería (capacidad nominal)</td>
-              <td>{{ '%.1f'|format(fleet.formula.battery_kwh) }}<span class="u">kWh</span></td>
-              <td class="mid">{{ '%.1f'|format(sg.battery_nominal_kwh.median) }}<span class="u">kWh</span></td>
-              <td>{{ '%.1f'|format(sg.battery_nominal_kwh.p25) }}–{{ '%.1f'|format(sg.battery_nominal_kwh.p75) }}<span class="u">kWh</span></td></tr>
-          {% if ref.inverter and ref.inverter.fit %}
-          <tr><td>Inversor (potencia AC continua)</td>
-              <td>{{ '%.1f'|format(fleet.formula.inverter_kw) }}<span class="u">kW</span></td>
-              <td class="mid">{{ '%.1f'|format(ref.inverter.inverter_kw.median) }}<span class="u">kW</span></td>
-              <td>{{ '%.1f'|format(ref.inverter.inverter_kw.p25) }}–{{ '%.1f'|format(ref.inverter.inverter_kw.p75) }}<span class="u">kW</span></td></tr>
-          {% endif %}
-          {% if fleet.peak %}{% set pk = fleet.peak %}
-          <tr><td>Pico de carga <span class="obj-tag measured">MEDIDO</span></td>
-              <td>{% if fleet.calc_peak_kw %}{{ '%.1f'|format(fleet.calc_peak_kw) }}<span class="u">kW</span>{% else %}—{% endif %}</td>
-              <td class="mid">{{ '%.1f'|format(pk.typical_kw) }}<span class="u">kW</span></td>
-              <td>{{ '%.1f'|format(pk.typical_kw) }}–{{ '%.1f'|format(pk.high_kw) }}<span class="u">kW</span></td></tr>
-          {% endif %}
-        </tbody>
-      </table>
-      {% if fleet.peak %}{% set pk = fleet.peak %}
-      <p class="obj-note" style="margin-top:6px;">
-        Pico de carga: la fórmula usa la demanda de tus cargas (todo lo que puede encenderse junto, con factores de demanda); la flota muestra lo que de verdad se vio, escalado a tu consumo ({{ pk.n }} sitios, promedios de 15 min; «rango» = típico a 1 de cada 10 por encima).
-        Una carga de más de 3 veces el promedio ocurre ~{{ '%.0f'|format(pk.time_above_3x_pct or 0) }} % del tiempo y un tramo largo dura ~{{ '%.1f'|format(pk.run_above_3x_h or 0) }} h: son picos cortos que el inversor puede cubrir con su potencia pico.
-        {% if pk.inverter_over_max %}Los inversores de la flota son ~{{ '%.1f'|format(pk.inverter_over_max) }}× el máximo que han visto.{% endif %}
-        {% if pk.extrapolated %}<b>Tu consumo queda fuera del rango de la flota: es una extrapolación.</b>{% endif %}
-      </p>
-      {% endif %}
-    {% elif ref.note %}
-      <p class="obj-note">{{ ref.note }}</p>
-    {% endif %}
-    <details style="margin-top:8px;"><summary style="cursor:pointer;font-size:12.5px;">Ver detalle</summary>
-    {% if ref.suggestion %}{% set sg = ref.suggestion %}
-      {% if sg.kwp_fit and sg.battery_fit %}
-      <p class="obj-note" style="margin-top:8px;">Cómo crece el tamaño con el consumo en la flota sana ({{ sg.n }} sistemas): si el consumo se duplica,
-        los paneles crecen ≈{{ '%.0f'|format(sg.kwp_fit.growth_per_doubling_pct) }}% y la batería ≈{{ '%.0f'|format(sg.battery_fit.growth_per_doubling_pct) }}%
-        (no al doble: los sistemas chicos llevan más por kWh). Ajuste a los datos: paneles {{ '%.0f'|format(sg.kwp_fit.r2 * 100) }}%, batería {{ '%.0f'|format(sg.battery_fit.r2 * 100) }}%.
-        Confianza <b>{{ sg.confidence }}</b>{% if sg.kwp_fit.extrapolated or sg.battery_fit.extrapolated %} — tu consumo queda fuera del rango medido ({{ '%.0f'|format(sg.kwp_fit.load_min) }}–{{ '%.0f'|format(sg.kwp_fit.load_max) }} kWh/día){% endif %}.
-        Sin ajuste, con proporción fija sería {{ '%.1f'|format(sg.kwp_ratio.median) }} kWp y {{ '%.1f'|format(sg.battery_ratio.median) }} kWh.</p>
-      {% else %}
-      <p class="obj-note" style="margin-top:8px;">Escalado por consumo: la flota sana usa {{ '%.2f'|format(sg.kwp_per_kwh_day.median) }} kWp y
-        {{ '%.2f'|format(sg.battery_per_kwh_day.median) }} kWh de batería por cada kWh/día. Confianza <b>{{ sg.confidence }}</b>
-        (n = {{ sg.n }} sistema(s) sano(s)){% if sg.n < 3 %} — pocos datos: es una referencia, no una norma{% endif %}.</p>
-      {% endif %}
-    {% endif %}
-    {% if ref.inverter and ref.inverter.fit %}
-      {% set iv = ref.inverter %}
-      <p class="obj-note">Inversor ({{ iv.n }} sistemas sanos con inversor y picos medidos): el pico máximo medido fue ≈{{ '%.1f'|format(iv.peak_kw.median) }} kW para tu consumo
-        (la fórmula usa {{ '%.1f'|format(fleet.formula.peak_kw) if fleet.formula.peak_kw else '—' }} kW). El pico equivale a {{ '%.0f'|format(iv.loading_pct.median) }}% de la potencia del inversor instalado (p25–p75
-        {{ '%.0f'|format(iv.loading_pct.p25) }}–{{ '%.0f'|format(iv.loading_pct.p75) }}%). Los picos son promedios de 15 min: el pico real es mayor.</p>
-    {% elif ref.inverter %}
-      <p class="obj-note">Inversor: {{ ref.inverter.n }} sistema(s) sano(s) con inversor y picos medidos; con menos de 4 no hay una referencia de tamaño.
-        {% for x in ref.inverter.sites %}{{ '%.1f'|format(x.load) }} kWh/día → pico {{ '%.1f'|format(x.peak_kw) }} kW, inversor {{ '%.1f'|format(x.inverter_kw) }} kW ({{ '%.0f'|format(x.loading_pct) }}%){{ '; ' if not loop.last }}{% endfor %}.</p>
-    {% elif ref.inverter_candidates %}
-      <p class="obj-note">Inversor: ninguno de los {{ ref.inverter_candidates }} sistema(s) sano(s) tiene potencia de inversor registrada y picos medidos.</p>
-    {% endif %}
-    {% if ref.anomaly_types %}
-      <p class="obj-note">Alertas vistas en estos sitios: {% for t, c in ref.anomaly_types.items() %}{{ t }} ({{ c }}){{ ', ' if not loop.last }}{% endfor %}.</p>
-    {% endif %}
-    <details style="margin-top:6px;"><summary style="cursor:pointer;font-size:12.5px;">Ver los sitios usados</summary>
-      <table style="margin-top:6px;">
-        <thead><tr><th>Sitio</th><th>kWh/día</th><th>kWp</th><th>Batería kWh</th><th>Inversor kW</th><th>Pico kW</th><th>% días &lt;20% SoC</th><th>Ciclos/día</th><th>Veredicto</th></tr></thead>
-        <tbody>{% for x in fleet.sites %}
-          <tr><td>{{ x.name }}</td><td>{{ '%.1f'|format(x.load) }}</td><td>{{ '%.1f'|format(x.kwp) if x.kwp else '—' }}</td>
-              <td>{{ '%.1f'|format(x.battery) if x.battery else '—' }}</td><td>{{ '%.1f'|format(x.inverter) if x.inverter else '—' }}</td><td>{{ '%.1f'|format(x.peak_kw) if x.peak_kw else '—' }}</td><td>{{ '%.0f'|format(x.low_soc) if x.low_soc is not none else '—' }}</td>
-              <td>{{ '%.2f'|format(x.cycles) if x.cycles is not none else '—' }}</td><td>{{ x.verdict }}</td></tr>{% endfor %}
-        </tbody>
-      </table>
-    </details>
-      </details>
-  {% else %}
-    <p class="obj-note">No hay sistemas {{ 'aislados' if system_type == 'off_grid' else 'híbridos' }} monitoreados con un consumo parecido
-      con kWp, batería y días suficientes.</p>
-  {% endif %}
-  <p class="obj-note" style="margin-top:6px;opacity:.75;">Solo se usan sitios con kWp, batería y tipo de sistema registrados ({{ fleet.coverage.used }} en uso; {{ fleet.coverage.no_metadata }} monitoreados quedan fuera por no tener esos datos{% if fleet.coverage.too_few_days %}, {{ fleet.coverage.too_few_days }} por tener menos de 30 días completos{% endif %}). Datos medidos por VRM desde mayo 2026. Muestra pequeña: úsalo para contrastar la fórmula, no para reemplazarla.</p>
-</div>
-
-{% if fleet.sim %}
-{% set sm = fleet.sim %}
-<div class="obj-spot obj-real-sec">
-  <p class="card-note" style="margin:0 0 6px;"><b>Simulación con tu consumo</b> <span class="obj-tag calc">CALCULADO</span>
-    <span class="obj-unit">— tus paneles y tu consumo puestos contra el clima y los consumos medidos en la flota. El veredicto final se ve en Equipos, con el equipo que elijas.</span></p>
-  {% if sm.pending %}
-    <p class="obj-note">Se está preparando (la primera vez tarda cerca de un minuto). Recarga en un momento.</p>
-  {% elif sm.unavailable %}
-    <p class="obj-note">Todavía no hay datos suficientes para simular.</p>
-  {% else %}
-    {% set fo = (sm.compare|selectattr('name', 'equalto', 'formula')|list|first) if sm.compare else none %}
-    {% if system_type == 'off_grid' %}
-      {% if sm.battery_min_physical %}
-      <p class="obj-note" style="font-size:0.9rem;color:inherit;margin-top:0;">Con {{ '%.1f'|format(sm.kwp) }} kWp{% if sm.roof_capped %} (lo que cabe en el techo){% endif %} y {{ '%.1f'|format(sm.daily_kwh) }} kWh/día,
-        la batería mínima es <b>{{ '%.0f'|format(sm.battery_min_physical) }} kWh</b> usando el banco hasta 10 %,
-        o <b>{{ '%.0f'|format(sm.battery_min_reserve) if sm.battery_min_reserve else '—' }} kWh</b> sin tocar el margen de {{ '%.0f'|format(sm.reserve_pct) }} %.
-        {% if fo %}La fórmula da {{ '%.0f'|format(fo.battery) }} kWh{% if fo.soc_typ_pct is defined %}; con ella la batería baja en un día normal hasta <b>{{ '%.0f'|format(fo.soc_typ_pct) }} %</b>{% endif %}.{% endif %}</p>
-      {% else %}
-      <p class="obj-note" style="font-size:0.9rem;color:#991b1b;margin-top:0;">Con {{ '%.1f'|format(sm.kwp) }} kWp{% if sm.roof_capped %} (lo que cabe en el techo){% endif %} para {{ '%.1f'|format(sm.daily_kwh) }} kWh/día,
-        ninguna batería cumple la meta: los paneles no alcanzan para recargarla. Hacen falta más paneles (o menos consumo).
-        {% if fo %}La fórmula da {{ '%.0f'|format(fo.battery) }} kWh, pensada para {{ '%.1f'|format(fleet.formula.kwp) }} kWp.{% endif %}</p>
-      {% endif %}
-    {% else %}
-      <p class="obj-note" style="font-size:0.9rem;color:inherit;margin-top:0;">Con {{ '%.1f'|format(sm.kwp) }} kWp{% if sm.roof_capped %} (lo que cabe en el techo){% endif %} y {{ '%.1f'|format(sm.daily_kwh) }} kWh/día de carga crítica,
-        la batería mínima es <b>{{ '%.0f'|format(sm.battery_min_nights) if sm.battery_min_nights else '—' }} kWh</b> para cubrir la noche
-        {% if sm.outages.enough %}y <b>{{ '%.0f'|format(sm.battery_min_backup) if sm.battery_min_backup else '—' }} kWh</b> para aguantar los cortes de red{% endif %}.
-        {% if fo %}La fórmula da {{ '%.0f'|format(fo.battery) }} kWh.{% endif %}</p>
-    {% endif %}
-    <details style="margin-top:6px;"><summary style="cursor:pointer;font-size:12.5px;">Ver detalle</summary>
-    {% if system_type == 'off_grid' %}
-      {% if sm.compare %}
-      <table style="margin-top:8px;">
-        <thead><tr><th>Si instalas…</th><th>Batería</th><th>Días con apagón</th><th>Días que tocan el margen</th><th>Racha máx.</th><th>Nivel mínimo típico</th></tr></thead>
-        <tbody>{% for c in sm.compare %}
-          <tr><td>{{ 'Lo que da la fórmula' if c.name == 'formula' else 'Lo que usa la flota sana' }}</td>
-              <td>{{ '%.1f'|format(c.battery) }}<span class="u">kWh</span></td>
-              <td>{{ '%.1f'|format(c.fail_pct_physical) }} %</td><td>{{ '%.1f'|format(c.fail_pct_reserve) }} %</td>
-              <td>{{ '%.0f'|format(c.streak_p90) }} día(s)</td>
-              <td>{{ '%.0f'|format(c.soc_typ_pct) ~ ' %' if c.soc_typ_pct is defined and c.soc_typ_pct is not none else '—' }}</td></tr>{% endfor %}
-        </tbody>
-      </table>
-      {% endif %}
-      {% if sm.kwp_min %}<p class="obj-note" style="margin-top:8px;">Paneles: con {{ '%.0f'|format(sm.kwp_min_for_battery) }} kWh de batería ya se cumple desde ≈{{ '%.1f'|format(sm.kwp_min) }} kWp. Más paneles casi no cambian el resultado.</p>{% endif %}
-      {% if sm.max_case %}<p class="obj-note">Con el consumo máximo declarado ({{ '%.1f'|format(sm.max_case.daily_kwh) }} kWh/día): batería mínima
-        {{ '%.0f'|format(sm.max_case.battery_min_physical) if sm.max_case.battery_min_physical else '—' }} kWh (hasta 10 %) /
-        {{ '%.0f'|format(sm.max_case.battery_min_reserve) if sm.max_case.battery_min_reserve else '—' }} kWh (sin tocar el margen).</p>{% endif %}
-      <p class="obj-note">Meta: apagón en máximo 2 % de los días y ninguno de más de 2 días seguidos.</p>
-    {% else %}
-      {% if sm.compare %}
-      <table style="margin-top:8px;">
-        <thead><tr><th>Si instalas…</th><th>Batería</th><th>Noches cubiertas</th><th>Cortes reales que aguanta</th><th>Red que sigues comprando</th></tr></thead>
-        <tbody>{% for c in sm.compare %}
-          <tr><td>{{ 'Lo que da la fórmula' if c.name == 'formula' else 'Lo que usa la flota sana' }}</td>
-              <td>{{ '%.1f'|format(c.battery) }}<span class="u">kWh</span></td>
-              <td>{{ '%.0f'|format(c.nights_ok_pct) }} %</td>
-              <td>{% if c.outage_cover_pct is not none %}{{ '%.0f'|format(c.outage_cover_pct) }} %{% else %}—{% endif %}</td>
-              <td>{{ '%.0f'|format(c.import_pct) }} %{% if c.import_pct_adj is not none %} <span class="obj-unit">(real típico ≈{{ '%.0f'|format(c.import_pct_adj) }} %)</span>{% endif %}</td></tr>{% endfor %}
-        </tbody>
-      </table>
-      {% endif %}
-      {% if sm.kwp_curve %}
-      <table style="margin-top:8px;">
-        <thead><tr><th>Paneles (con {{ '%.0f'|format(sm.kwp_curve_battery) }} kWh)</th><th>Red que sigues comprando</th><th>Noches cubiertas</th></tr></thead>
-        <tbody>{% for r in sm.kwp_curve %}
-          <tr{% if r.factor == 1.0 %} style="font-weight:600;"{% endif %}><td>{{ '%.1f'|format(r.kwp) }}<span class="u">kWp</span></td>
-              <td>{{ '%.0f'|format(r.import_pct) }} %</td><td>{{ '%.0f'|format(r.nights_ok_pct) }} %</td></tr>{% endfor %}
-        </tbody>
-      </table>
-      {% endif %}
-      <p class="obj-note" style="margin-top:8px;">Metas: {{ '%.0f'|format(sm.night_target) }} % de las noches cubiertas y {{ '%.0f'|format(sm.outage_target) }} % de los cortes reales aguantados.
-        {% if sm.outages.enough %}Cortes medidos: {{ sm.outages.n }} en {{ sm.outages.sites }} sitios (la mitad dura hasta {{ '%.1f'|format(sm.outages.median_h) }} h).{% else %}Solo hay {{ sm.outages.n }} cortes registrados; se necesitan 8 para calcular el respaldo.{% endif %}
-        {% if sm.gap_pts is not none %}La simulación es ideal: en la práctica la red aporta ≈{{ '%.0f'|format(sm.gap_pts) }} puntos más de la carga.{% endif %}</p>
-    {% endif %}
-      <p class="obj-note">Cómo: {{ sm.scenarios }} escenarios ({{ sm.locations }} ubicaciones × {{ sm.patterns }} patrones de consumo), {{ sm.days }} días-escenario entre
-        {{ sm.window[0].strftime('%d/%m/%Y') }} y {{ sm.window[1].strftime('%d/%m/%Y') }}. Límites: solo ~90 días de época lluviosa, consumos de otros clientes, cálculo por hora.
-        Úsalo para contrastar la fórmula, no para reemplazarla.</p>
-    </details>
-  {% endif %}
-</div>
-{% endif %}
-</div>
-{% endif %}
 
 {% if errors %}
   <div class="wiz-error" style="margin-top:12px;">

@@ -58,6 +58,11 @@ NIGHT_START_H, NIGHT_END_H = 18, 6
 OUTAGE_MIN_MIN, OUTAGE_MAX_H = 15, 72   # outages shorter than 15 min are noise; longer than 3 days no battery is designed for
 MIN_OUTAGES = 8
 HYBRID_MIN_CORR = 0.65
+# Off-Grid tiers (Oscar, 2026-12-07): each fleet load pattern is a "home" the design is tried against. A tier is the share of those
+# homes a design must serve (at the goal's days a year), so an irregular pattern (a vacation cabin, an office) sits at the far end of
+# the distribution and only weighs on "Máxima autonomía" instead of pulling every design up through an average. The patterns are not
+# labelled by type: where each falls is decided per call, by how hard it is to serve at this consumption.
+TIER_SHARE_PCT = {"piso": 50.0, "optimo": 75.0, "techo": 90.0}
 
 _lock = threading.Lock()
 _state: dict = {"ds": None, "loaded_at": 0.0, "building": False}
@@ -456,7 +461,10 @@ def _run(sc: dict, k: float, daily_kwh: float, kwp: np.ndarray, batt: np.ndarray
         days_in = np.array([((yrs == y) & True).sum() for y in np.unique(yrs)], dtype=float)
         scale = (365.0 / days_in)[None, None, None, :]
         out_years = {"fail_days_year_mean": (per_year * scale).mean(axis=(2, 3)),
-                     "fail_days_year_worst": np.percentile((per_year * scale).max(axis=3), 90, axis=2)}
+                     "fail_days_year_worst": np.percentile((per_year * scale).max(axis=3), 90, axis=2),
+                     # per load pattern (F,P,S): its average over the years and its worst year — the tiers read these
+                     "fail_days_year_pattern": (per_year * scale).mean(axis=3),
+                     "fail_days_year_pattern_worst": (per_year * scale).max(axis=3)}
     # Typical lowest level of a day (median over every counted day of every scenario), % of the nominal capacity.
     soc_typ = 100.0 * np.nanmedian(np.where(counted, low_day, np.nan).reshape(F, P, -1), axis=2)
     return {"fail_pct": fail_pct, "streak_p90": np.percentile(best, 90, axis=2), "unserved_pct": unserved_pct, "soc_typ_pct": soc_typ, **out_years}
@@ -513,6 +521,16 @@ def design(ds: dict, daily_kwh: float, kwp: float, *, reserve_pct: float,
 _CHEAPEST_CACHE: dict = {}
 
 
+def _tier(pattern_days: np.ndarray, pattern_worst: np.ndarray, days: float, worst: float, share_pct: float) -> dict:
+    """Per (kWp, battery) pair, from per-pattern results (P,S): the share of the fleet's load patterns served at the goal (average
+    days a year <= `days` and worst year <= `worst`), and the days a year / worst year of the pattern at the tier's position
+    (the `share_pct` percentile), which is what the tier reports."""
+    served = 100.0 * ((pattern_days <= days + 1e-9) & (pattern_worst <= worst + 1e-9)).mean(axis=1)
+    return {"served_pct": served,
+            "days": np.percentile(pattern_days, share_pct, axis=1, method="inverted_cdf"),
+            "worst": np.percentile(pattern_worst, share_pct, axis=1, method="inverted_cdf")}
+
+
 def cheapest_design(ds: dict, zone: str, daily_kwh: float, targets: dict[str, dict], *, kwp_max: float,
                     usd_per_kwp: float, usd_per_kwh: float) -> dict | None:
     """For each named target, the cheapest array + battery that keeps the days a year without full service (average over the zone's
@@ -533,7 +551,7 @@ def cheapest_design(ds: dict, zone: str, daily_kwh: float, targets: dict[str, di
         return None
     kwp_lo = min(t["kwp_min"] for t in targets.values())
     kwh_lo = min(t["kwh_min"] for t in targets.values())
-    kwps = np.unique(np.concatenate([np.linspace(kwp_lo, max(kwp_max, kwp_lo), 7), [t["kwp_min"] for t in targets.values()]]))
+    kwps = np.unique(np.concatenate([np.linspace(kwp_lo, max(kwp_max, kwp_lo), 15), [t["kwp_min"] for t in targets.values()]]))
     batts = np.unique(np.concatenate([np.linspace(max(kwh_lo, daily_kwh * 0.4), daily_kwh * 6.0, 26), [t["kwh_min"] for t in targets.values()]]))
     pk, pb = np.meshgrid(kwps, batts, indexing="ij")
     pk, pb = pk.reshape(-1), pb.reshape(-1)
@@ -543,10 +561,20 @@ def cheapest_design(ds: dict, zone: str, daily_kwh: float, targets: dict[str, di
     out = {}
     for name, t in targets.items():
         allowed = np.where((pk >= t["kwp_min"] - 1e-9) & (pb >= t["kwh_min"] - 1e-9))[0]
-        ok = allowed[(days[allowed] <= t["days"]) & (worst[allowed] <= t.get("worst", np.inf) + 1e-9)]
-        i = int(ok[np.argmin(cost[ok])]) if len(ok) else int(allowed[np.argmin(days[allowed])])
-        out[name] = {"kwp": float(pk[i]), "battery_kwh": float(pb[i]), "days_year": float(days[i]), "days_year_worst": float(worst[i]),
+        share = t.get("share")
+        if share:                                   # tier: a share of the fleet's load patterns must be served at the goal
+            tr = _tier(res["fail_days_year_pattern"][0], res["fail_days_year_pattern_worst"][0], t["days"], t.get("worst", np.inf), share)
+            d_t, w_t, served = tr["days"], tr["worst"], tr["served_pct"]
+            ok = allowed[served[allowed] >= share - 1e-9]
+            i = int(ok[np.argmin(cost[ok])]) if len(ok) else int(allowed[np.argmax(served[allowed])])
+        else:
+            d_t, w_t, served = days, worst, None
+            ok = allowed[(days[allowed] <= t["days"]) & (worst[allowed] <= t.get("worst", np.inf) + 1e-9)]
+            i = int(ok[np.argmin(cost[ok])]) if len(ok) else int(allowed[np.argmin(days[allowed])])
+        out[name] = {"kwp": float(pk[i]), "battery_kwh": float(pb[i]), "days_year": float(d_t[i]), "days_year_worst": float(w_t[i]),
                      "soc_typ_pct": float(soc[i]), "cost_usd": float(cost[i]), "met": bool(len(ok)), "target": float(t["days"]),
+                     "share_pct": float(share) if share else None, "served_pct": float(served[i]) if served is not None else None,
+                     "patterns": int(sc["n"]),
                      "zone": zone, "zone_label": sc.get("zone_label"), "years": int(len(np.unique(sc["years"])))}
     if len(_CHEAPEST_CACHE) > 100:
         _CHEAPEST_CACHE.clear()
@@ -554,13 +582,50 @@ def cheapest_design(ds: dict, zone: str, daily_kwh: float, targets: dict[str, di
     return out
 
 
-def evaluate_zone(ds: dict, zone: str, daily_kwh: float, kwp: float, battery_kwh: float) -> dict | None:
+def scaled_design(ds: dict, zone: str, daily_kwh: float, kwp_unit: float, kwh_unit: float, *, days: float, share_pct: float,
+                  worst: float = 0.0, f_min: float = 0.0, usd_per_kwp: float = 0.0, usd_per_kwh: float = 0.0) -> dict | None:
+    """The smallest array + battery in a FIXED panel/battery mix (kwp_unit : kwh_unit) that serves `share_pct` of the fleet's load
+    patterns at the goal (days a year <= `days`, worst year <= `worst`) with the zone's real years, scaled by at least `f_min`.
+    Panels and battery grow together: a bigger bank has to be recharged the next day (Oscar, 2026-12-08). Same return shape as one
+    entry of `cheapest_design` plus `scale`; `met` False -> the biggest scale tried. None when the zone has no usable history. Cached."""
+    k = ds.get("k")
+    if not k or daily_kwh <= 0 or kwp_unit <= 0 or kwh_unit <= 0:
+        return None
+    key = ("scaled", id(ds), zone, round(daily_kwh, 3), round(kwp_unit, 3), round(kwh_unit, 3), days, share_pct, worst, round(f_min, 3),
+           round(usd_per_kwp), round(usd_per_kwh))
+    if key in _CHEAPEST_CACHE:
+        return _CHEAPEST_CACHE[key]
+    sc = _scenarios(ds, zone)
+    if not sc or sc.get("zone") != zone:
+        return None
+    fs_ = np.unique(np.concatenate([np.arange(0.2, 4.0, 0.025), [max(f_min, 0.2)]]))
+    fs_ = fs_[fs_ >= f_min - 1e-9]
+    pk, pb = kwp_unit * fs_, kwh_unit * fs_
+    res = _run(sc, k, daily_kwh, pk, pb, np.array([PHYSICAL_FLOOR_PCT]))
+    tr = _tier(res["fail_days_year_pattern"][0], res["fail_days_year_pattern_worst"][0], days, worst, share_pct)
+    ok = np.where(tr["served_pct"] >= share_pct - 1e-9)[0]
+    i = int(ok[0]) if len(ok) else len(fs_) - 1
+    out = {"kwp": float(pk[i]), "battery_kwh": float(pb[i]), "scale": float(fs_[i]), "days_year": float(tr["days"][i]),
+           "days_year_worst": float(tr["worst"][i]), "soc_typ_pct": float(res["soc_typ_pct"][0][i]),
+           "cost_usd": float(usd_per_kwp * pk[i] + usd_per_kwh * pb[i]), "met": bool(len(ok)), "target": float(days),
+           "share_pct": float(share_pct), "served_pct": float(tr["served_pct"][i]), "patterns": int(sc["n"]),
+           "zone": zone, "zone_label": sc.get("zone_label"), "years": int(len(np.unique(sc["years"])))}
+    if len(_CHEAPEST_CACHE) > 100:
+        _CHEAPEST_CACHE.clear()
+    _CHEAPEST_CACHE[key] = out
+    return out
+
+
+def evaluate_zone(ds: dict, zone: str, daily_kwh: float, kwp: float, battery_kwh: float, *,
+                  share_pct: float | None = None, goal_days: float | None = None, goal_worst: float | None = None) -> dict | None:
     """How one given array + battery fares in a zone's real years: days a year without full service (5-year average and the 90th
-    percentile worst year) and the typical lowest daily level. None when the zone has no usable history."""
+    percentile worst year) and the typical lowest daily level. With `share_pct` (a tier) the days are those of the load pattern at that
+    position of the fleet's distribution, and with `goal_days` also the share of patterns served at the goal. None when the zone has
+    no usable history."""
     k = ds.get("k")
     if not k or daily_kwh <= 0 or kwp <= 0 or battery_kwh <= 0:
         return None
-    key = ("eval", id(ds), zone, round(daily_kwh, 3), round(kwp, 2), round(battery_kwh, 2))
+    key = ("eval", id(ds), zone, round(daily_kwh, 3), round(kwp, 2), round(battery_kwh, 2), share_pct, goal_days, goal_worst)
     if key in _CHEAPEST_CACHE:
         return _CHEAPEST_CACHE[key]
     sc = _scenarios(ds, zone)
@@ -568,7 +633,13 @@ def evaluate_zone(ds: dict, zone: str, daily_kwh: float, kwp: float, battery_kwh
         return None
     r = _run(sc, k, daily_kwh, np.array([kwp]), np.array([battery_kwh]), np.array([PHYSICAL_FLOOR_PCT]))
     out = {"days_year": float(r["fail_days_year_mean"][0, 0]), "days_year_worst": float(r["fail_days_year_worst"][0, 0]),
-           "soc_typ_pct": float(r["soc_typ_pct"][0, 0]), "zone": zone, "zone_label": sc.get("zone_label"), "years": int(len(np.unique(sc["years"])))}
+           "soc_typ_pct": float(r["soc_typ_pct"][0, 0]), "zone": zone, "zone_label": sc.get("zone_label"), "years": int(len(np.unique(sc["years"]))),
+           "patterns": int(sc["n"]), "share_pct": share_pct, "served_pct": None}
+    if share_pct:
+        tr = _tier(r["fail_days_year_pattern"][0], r["fail_days_year_pattern_worst"][0],
+                   float(goal_days) if goal_days is not None else np.inf, float(goal_worst) if goal_worst is not None else np.inf, share_pct)
+        out.update(days_year=float(tr["days"][0]), days_year_worst=float(tr["worst"][0]),
+                   served_pct=float(tr["served_pct"][0]) if goal_days is not None else None)
     _CHEAPEST_CACHE[key] = out
     return out
 

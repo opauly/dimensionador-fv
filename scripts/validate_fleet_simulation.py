@@ -67,5 +67,19 @@ check("outage coverage: everything survives -> 100 %, nothing -> 0 %", fs._cover
 imp, soc2 = fs._replay_import(np.zeros(24), np.full(24, 1.0), 10.0, 100.0, 30.0)
 check("hybrid replay: the battery stops at the floor and the grid covers the rest", soc2.min() >= 30.0 - 1e-9 and imp.sum() > 0)
 
+# Scaled design (Oscar, 2026-12-08): panels and battery grow together; a bigger share / floor never gives a smaller system.
+_ds = fs.get_dataset()
+if _ds and _ds.get("k"):
+    _z = fs.nearest_zone(_ds, 9.93, -84.08)
+    _a = fs.scaled_design(_ds, _z, 10.0, 9.0, 20.0, days=0.5, share_pct=50.0)
+    _b = fs.scaled_design(_ds, _z, 10.0, 9.0, 20.0, days=0.5, share_pct=75.0, f_min=_a["scale"] * 1.15)
+    _c = fs.scaled_design(_ds, _z, 13.0, 9.0, 20.0, days=0.5, share_pct=75.0, f_min=_b["scale"] * 1.3)
+    check("scaled design keeps the panel/battery mix", abs(_a["kwp"] / _a["battery_kwh"] - 0.45) < 1e-6)
+    check("Mínimo <= Óptimo <= Máximo in panels and battery", _a["kwp"] < _b["kwp"] < _c["kwp"] and _a["battery_kwh"] < _b["battery_kwh"] < _c["battery_kwh"])
+    check("Óptimo is at least 15 % over Mínimo", _b["scale"] >= _a["scale"] * 1.15 - 1e-9)
+    check("each column meets its share", _a["served_pct"] >= 50 and _b["served_pct"] >= 75 and _c["served_pct"] >= 75)
+else:
+    print("  skip scaled design (no simulation cache)")
+
 print("\nFAILED" if fails else "\nall passed")
 sys.exit(1 if fails else 0)

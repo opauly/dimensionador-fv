@@ -312,11 +312,9 @@ def generate_hourly_shape(blob: dict, scratch_key: str) -> dict:
 
 
 def save_step(blob: dict, scratch_key: str = DEFAULT_SCRATCH_KEY) -> dict:
-    """Verbatim port of step5_demand()'s own return dict — `daily_kwh` is
-    the RAW (non-diversified) total (this is what off_grid.py's own Step 6
-    sizes the array/battery against — `daily_kwh_diversified` is carried
-    for display/Hybrid only, PLAN §1.10 item 1's "diversified_used_downstream"
-    switch)."""
+    """Step 5 Siguiente. `daily_kwh` — what Objetivos and Equipos size the array and battery against — is the DIVERSIFIED total
+    (Oscar, 2026-12-07: the raw sum of every load at its own hours overstated real homes ~2.5x against the fleet, e.g. Ukiyo).
+    The raw sum is kept as `daily_kwh_raw` for reference; `daily_kwh_diversified` stays as before."""
     consumption = blob.get("consumption") or {}
     scratch = _scratch(blob, scratch_key)
     profile = scratch.get("profile") or consumption.get("profile")
@@ -328,10 +326,11 @@ def save_step(blob: dict, scratch_key: str = DEFAULT_SCRATCH_KEY) -> dict:
     result = {
         **consumption,
         "profile": profile,
-        "daily_kwh": total_kwh_day,
+        "daily_kwh": total_diversified,
+        "daily_kwh_raw": total_kwh_day,
         "daily_kwh_diversified": total_diversified,
     }
-    result["daily_kwh_max"] = _daily_kwh_all_at_maximum(blob, consumption, total_kwh_day)
+    result["daily_kwh_max"] = _daily_kwh_all_at_maximum(blob, consumption, total_diversified)
     return result
 
 
@@ -346,7 +345,7 @@ def _daily_kwh_all_at_maximum(blob: dict, consumption: dict, expected_total: flo
 
         max_loads = [{**l, "duty_hours_day": l["duty_hours_max"]} if l.get("duty_hours_max") else l for l in loads]
         lat, lon = _site_latlon(blob)
-        total = build_load_profile(max_loads, lat=lat, lon=lon)["total_kwh_day"]
+        total = build_load_profile(max_loads, lat=lat, lon=lon)["total_kwh_day_diversified"]     # same basis as daily_kwh
         return total if total > expected_total + 1e-9 else None
     except Exception:
         return None

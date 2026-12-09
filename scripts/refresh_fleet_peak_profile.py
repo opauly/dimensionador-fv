@@ -7,7 +7,7 @@ Reads `vrm.site_samples` (15-minute averages of the load) and writes `calculatio
 Re-run it every few months or when new sites join the fleet.
 
 What is measured per installation (the fleet lists some installations twice; the longest series is kept):
-  - the 99th percentile of the 15-minute load, a power-law fit of it against the average load (peaks fall relative to the average as sites grow);
+  - the highest 15-minute load (`fit_max`, the inverter's design peak) and the 99th percentile of it, each a power-law fit of it against the average load (peaks fall relative to the average as sites grow);
   - how much of the time the load sits above 3x / 4x its average, and how long such a stretch lasts;
   - the installed inverter against the highest 15-minute load actually seen.
 15-minute averages hide second-long motor starts: this is the "sustained peak", not the surge.
@@ -77,6 +77,10 @@ def measure() -> dict:
 
     b, a = np.polyfit(np.log(d.avg_kw), np.log(d.p99_kw), 1)
     resid = np.log(d.p99_kw) - (a + b * np.log(d.avg_kw))
+    # The highest 15-minute load each site has shown, fitted the same way: what the inverter must carry (Oscar, 2026-12-08 — the p99
+    # "busy moment" left Ukiyo's own 5 kW peak above a 3.9 kW design).
+    bm, am = np.polyfit(np.log(d.avg_kw), np.log(d.max_kw), 1)
+    resid_m = np.log(d.max_kw) - (am + bm * np.log(d.avg_kw))
     inv = d.dropna(subset=["inverter_nominal_kw"])
     inv = inv[inv.inverter_nominal_kw > 0]
     return {
@@ -86,6 +90,7 @@ def measure() -> dict:
         "days_median": round(float(d.days.median()), 0),
         "fit": {"a": round(float(np.exp(a)), 4), "b": round(float(b), 4), "resid_sd_log": round(float(resid.std()), 4),
                 "avg_kw_min": round(float(d.avg_kw.min()), 3), "avg_kw_max": round(float(d.avg_kw.max()), 3)},
+        "fit_max": {"a": round(float(np.exp(am)), 4), "b": round(float(bm), 4), "resid_sd_log": round(float(resid_m.std()), 4)},
         "duration": {f"{k}x": {"time_pct": round(float(d[f"time{k}"].median()), 1), "run_p95_h": round(float(d[f"run{k}_p95_h"].median()), 2)} for k in (3, 4)},
         "inverter_over_max": {"n": int(len(inv)), "median": round(float((inv.inverter_nominal_kw / inv.max_kw).median()), 2)} if len(inv) else None,
     }

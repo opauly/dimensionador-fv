@@ -49,7 +49,13 @@ def _sim_rows(sc: dict) -> list[dict]:
                      note="La primera vez tarda cerca de un minuto; recarga en un momento.")]
     ok = lambda good: "ok" if good else "bajo"          # noqa: E731
     if sc["kind"] == "off_grid":
-        if sc.get("days_year") is not None:
+        if sc.get("days_year") is not None and sc.get("served_pct") is not None:
+            rows = [_row("Hogares de la flota en que se cumple la meta", f"{sc['served_pct']:.0f} %", f"≥ {sc['share_pct']:.0f} %",
+                         ok(sc["served_pct"] >= sc["share_pct"] - 1e-9), source=src,
+                         note=(f"Meta: ≤ {sc['days_target']:g} días/año sin cubrir y ningún día en el peor año, con {sc['years']} años de clima real de "
+                               f"{sc['zone_label']} y el patrón de consumo de cada uno de los {sc['patterns']} hogares de la flota. "
+                               f"El hogar en esa posición: {sc['days_year']:.1f} días/año, peor año {sc['days_year_worst']:.0f}."))]
+        elif sc.get("days_year") is not None:
             rows = [_row("Días al año sin cubrir el consumo", f"{sc['days_year']:.1f}", f"≤ {sc['days_target']:g}", ok(sc["days_year"] <= sc["days_target"] + 1e-9),
                          source=src, note=f"Promedio de {sc['years']} años de clima real de {sc['zone_label']} × consumos de la flota. Peor año: {sc['days_year_worst']:.0f} días.")]
         else:

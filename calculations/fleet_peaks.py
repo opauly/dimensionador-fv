@@ -24,6 +24,7 @@ _TTL_S = 3600
 _cache: dict = {}
 _PROFILE_PATH = Path(__file__).resolve().parent / "data" / "fleet_peak_profile.json"   # written by scripts/refresh_fleet_peak_profile.py
 _Z90 = 1.2816                                       # one-sided 90th percentile of a normal distribution
+_Z75 = 0.6745                                       # one-sided 75th percentile: the margin on the highest 15-minute peak (already a worst moment)
 
 
 def _rows(vrm, table: str, columns: str) -> list[dict]:
@@ -121,15 +122,25 @@ def peak_for_consumption(daily_kwh: float) -> dict | None:
     dur = prof.get("duration") or {}
     return {"typical_kw": typical, "high_kw": typical * math.exp(_Z90 * fit["resid_sd_log"]), "avg_kw": avg,
             "time_above_3x_pct": (dur.get("3x") or {}).get("time_pct"), "run_above_3x_h": (dur.get("3x") or {}).get("run_p95_h"),
-            "run_above_4x_h": (dur.get("4x") or {}).get("run_p95_h"),
+            "run_above_4x_h": (dur.get("4x") or {}).get("run_p95_h"), **_max_peak(prof, avg),
             "inverter_over_max": ((prof.get("inverter_over_max") or {}).get("median")), "n": prof["n_sites"],
             "extrapolated": not (fit["avg_kw_min"] <= avg <= fit["avg_kw_max"]), "as_of": prof.get("as_of")}
+
+
+def _max_peak(prof: dict, avg_kw: float) -> dict:
+    """The highest 15-minute load the fleet shows at this average (median site, and 1 site in 4 above the trend); {} on an old snapshot."""
+    fm = prof.get("fit_max")
+    if not fm:
+        return {}
+    typical = fm["a"] * avg_kw ** fm["b"]
+    return {"max_typical_kw": typical, "max_high_kw": typical * math.exp(_Z75 * fm["resid_sd_log"])}
 
 
 def design_peak_kw(calc_peak_kw: float, daily_kwh: float, largest_load_kw: float = 0.0) -> dict:
     """The peak the inverter is sized for when the fleet is the reference instead of "every load on at once".
 
-    used = the fleet's high peak (1 site in 10 above the trend) for this consumption, but never below the biggest single load
+    used = the fleet's highest 15-minute peak for this consumption (1 site in 4 above the trend; Oscar, 2026-12-08: the busy-moment p99
+    left Ukiyo's own 5 kW peak above a 3.9 kW design), but never below the biggest single load
     (it has to be able to run alone) and never above the calculated peak (the fleet may only lower it). Without a fleet
     profile the calculated peak stays: {"used_kw", "basis": "fleet" | "calculated", "fleet_high_kw", "floor_kw", "calc_kw", "extrapolated"}."""
     calc = float(calc_peak_kw or 0.0)
@@ -137,8 +148,9 @@ def design_peak_kw(calc_peak_kw: float, daily_kwh: float, largest_load_kw: float
     if not fp or calc <= 0:
         return {"used_kw": calc, "basis": "calculated", "fleet_high_kw": None, "floor_kw": largest_load_kw or None, "calc_kw": calc, "extrapolated": False}
     floor = float(largest_load_kw or 0.0)
-    used = min(calc, max(fp["high_kw"], floor))
-    return {"used_kw": used, "basis": "fleet" if used < calc - 1e-9 else "calculated", "fleet_high_kw": fp["high_kw"], "floor_kw": floor or None,
+    fleet_kw = fp.get("max_high_kw") or fp["high_kw"]
+    used = min(calc, max(fleet_kw, floor))
+    return {"used_kw": used, "basis": "fleet" if used < calc - 1e-9 else "calculated", "fleet_high_kw": fleet_kw, "floor_kw": floor or None,
             "calc_kw": calc, "extrapolated": fp["extrapolated"]}
 
 
