@@ -45,33 +45,67 @@ def parse_form(form) -> dict:
         "location": (form.get("location") or "").strip(),
         "nise": (form.get("nise") or "").strip() or "N/A",
         "client_id": (form.get("client_id") or "").strip() or None,
+        # Proyecto / espacio (migration 075): kept in the blob AND mirrored onto proposals.project_label, which the list,
+        # search and PDF read. Several quotes for one client (one per building of a property) are told apart by it.
+        "project_label": (form.get("project_label") or "").strip(),
     }
 
 
-def resolve_client(result: dict) -> dict:
-    """Verbatim port of pages/02_new_proposal.py L141-166's prospect-vs-client
-    rule: a result carrying `client_id` (i.e. an existing client was actively
-    selected via search) only gets its BLANK fields filled in via
-    upsert_client(); anything else — a typed name with no selected match —
-    becomes a new prospect, not a client yet (promotion only happens when a
-    proposal for them is later marked "won", via promote_prospect()). Both
-    branches are wrapped in the same silent try/except as the original."""
+def _norm_name(name: str | None) -> str:
+    """Name key for matching: no accents, lower case, single spaces ("María  José" == "maria jose")."""
+    import unicodedata
+
+    s = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode("ascii")
+    return " ".join(s.lower().split())
+
+
+def _find_by_name(rows: list[dict], name: str) -> dict | None:
+    key = _norm_name(name)
+    return next((r for r in rows if key and _norm_name(r.get("name")) == key), None)
+
+
+def resolve_client(result: dict, existing: dict | None = None) -> dict:
+    """Port of pages/02_new_proposal.py L141-166's prospect-vs-client rule, plus a guard against duplicates (2026-12-06):
+
+    1. A client actively selected via search (`client_id`) only gets its BLANK fields filled in via upsert_client().
+    2. A typed name equal to an existing client (ignoring accents, case and spaces) is linked to that client, as if
+       it had been selected — before this a typed "Karen Montealegre" became a new prospect even though she was a client.
+    3. Re-saving Step 1 of a draft that already has a prospect, same name, keeps that prospect (`existing` is the
+       draft's saved client section). Before this every re-save created another prospect row.
+    4. A typed name equal to an existing prospect reuses it.
+    5. Anything else becomes a new prospect (promoted to client when a proposal for them is marked "won").
+    All wrapped in the same silent try/except as the original."""
     try:
+        if not result.get("client_id"):
+            from database.clients_db import list_all_clients
+
+            match = _find_by_name(list_all_clients(), result["name"])
+            if match:
+                result = {**result, "client_id": match["id"], "name": match["name"]}
         if result.get("client_id"):
             from database.clients_db import upsert_client
 
+            result.pop("prospect_id", None)
             upsert_client(
                 name=result["name"], empresa=result.get("empresa", ""),
                 phone=result.get("phone", ""), email=result.get("email", ""),
             )
-        else:
-            from database.prospects_db import create_prospect
+            return result
 
-            prospect = create_prospect(
-                name=result["name"], empresa=result.get("empresa", ""),
-                phone=result.get("phone", ""), email=result.get("email", ""),
-            )
-            result = {**result, "prospect_id": prospect["id"]}
+        prev = existing or {}
+        if prev.get("prospect_id") and _norm_name(prev.get("name")) == _norm_name(result["name"]):
+            return {**result, "prospect_id": prev["prospect_id"]}
+
+        from database.prospects_db import create_prospect, list_all_prospects
+
+        match = _find_by_name(list_all_prospects(), result["name"])
+        if match:
+            return {**result, "prospect_id": match["id"]}
+        prospect = create_prospect(
+            name=result["name"], empresa=result.get("empresa", ""),
+            phone=result.get("phone", ""), email=result.get("email", ""),
+        )
+        result = {**result, "prospect_id": prospect["id"]}
     except Exception:
         pass
     return result
@@ -132,7 +166,8 @@ def prev_options(client_id: str | None, name: str | None) -> list[dict]:
                 (" [Enviada]" if v.get("sent_to_client") else "")
                 + (" [Bloqueada]" if v.get("locked") else "")
             )
-            label = f"{qn} — {p.get('system_type') or ''} — ${v.get('total_usd') or 0:,.0f}{icons}"
+            proj = f" — {p['project_label']}" if p.get("project_label") else ""
+            label = f"{qn}{proj} — {p.get('system_type') or ''} — ${v.get('total_usd') or 0:,.0f}{icons}"
             options.append({"label": label, "version_id": v["id"]})
     return options
 
@@ -155,6 +190,7 @@ def build_context(blob: dict | None) -> dict:
             "email": client.get("email") or "",
             "location": client.get("location") or "",
             "nise": client.get("nise") or "N/A",
+            "project_label": client.get("project_label") or "",
         },
         "prev_options": prev_options(client_id, name),
         "client_requests": list(reversed([e for e in (client.get("requests") or []) if isinstance(e, dict) and e.get("text")])),

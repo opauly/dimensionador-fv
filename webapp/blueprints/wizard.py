@@ -328,6 +328,7 @@ def nueva_post():
         system_type=step_common.DEFAULT_SYSTEM_TYPE,
         client_id=result.get("client_id"),
         prospect_id=result.get("prospect_id"),
+        project_label=result.get("project_label") or None,
     )
     vid = prop["id"]
 
@@ -414,10 +415,10 @@ def paso_post(vid, n):
         if not result["name"]:
             return _render_step(vid, n, {**blob, "client": result},
                                  error="El nombre del cliente es requerido.")
-        result = s1_client.resolve_client(result)
+        result = s1_client.resolve_client(result, existing=blob.get("client"))
         result["requests"] = s1_client.merge_requests(blob.get("client"), request.form)
         blob = draft.patch(vid, "client", result)
-        from database.proposals_db import get_version, update_proposal_client
+        from database.proposals_db import get_version, update_proposal_client, update_proposal_project_label
 
         proposal_id = (get_version(vid) or {}).get("proposal_id")
         if proposal_id:
@@ -425,6 +426,7 @@ def paso_post(vid, n):
                 proposal_id, result["name"],
                 client_id=result.get("client_id"), prospect_id=result.get("prospect_id"),
             )
+            update_proposal_project_label(proposal_id, result.get("project_label"))
 
     elif n == 2:
         values = s2_type.parse_form(request.form)

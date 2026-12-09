@@ -25,7 +25,7 @@
 {% endif %}
 
 <form id="pfilters" class="plist-filters">
-  <input class="finput" type="text" name="q" value="{{ q }}" placeholder="🔍  Cliente, número de cotización…"
+  <input class="finput" type="text" name="q" value="{{ q }}" placeholder="🔍  Cliente, proyecto, número de cotización…"
          autocomplete="off"
          hx-get="{{ url_for('proposals.filtrar') }}" hx-target="#plist" hx-swap="innerHTML"
          hx-trigger="keyup changed delay:300ms" hx-include="#pfilters">

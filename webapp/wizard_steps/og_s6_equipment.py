@@ -87,6 +87,10 @@ _DERATING = 1 - 0.20
 # ── scratch / catalog helpers ────────────────────────────────────────────
 
 
+# Scenario 1/2/3 <-> the Objetivos column it is sized from (and the share of fleet load patterns it is judged against).
+_SCENARIO_TIER = {"1": "piso", "2": "optimo", "3": "techo"}
+
+
 def _s6og(blob: dict) -> dict:
     return (blob.get("scratch") or {}).get(DEFAULT_SCRATCH_KEY) or {}
 
@@ -118,6 +122,38 @@ def _find(items: list[dict], id_: str | None) -> dict | None:
     return next((x for x in items if x.get("id") == id_), None)
 
 
+def _suggest_inverter(inverters: list[dict], blob: dict) -> dict | None:
+    """The inverter to start from when none has been chosen yet (Oscar, 2026-12-07: the catalog's first row was a 30 kW three-phase unit,
+    doubled to 60 kW for a 3 kW cabin). Skips three-phase units on a single / split-phase site, then takes the model that needs the fewest units (in pairs
+    when it must make 240 V from 120 V), and among those the smallest total power, that still meets the Objetivos inverter target (peak ÷ loading
+    limit). Falls back to the catalog's first row when Objetivos has no target yet."""
+    if not inverters:
+        return None
+    import math
+
+    from calculations.sizing_off_grid import check_split_phase
+
+    volts = float((blob.get("consumption") or {}).get("voltage_v") or 120)
+    three_phase_site = volts in (208.0, 480.0)
+    pool = [i for i in inverters if float(i.get("kw") or 0) > 0 and (i.get("phase") == "three") == three_phase_site] or inverters
+    try:
+        from webapp.wizard_steps import s6_objetivos
+
+        need = float(((s6_objetivos.sweet_spot(blob) or {}).get("band") or {}).get("optimo", {}).get("inverter_kw") or 0)
+    except Exception:                                   # noqa: BLE001 — a suggestion only
+        need = 0.0
+    if need <= 0:
+        return pool[0]
+
+    def total(inv):
+        kw = float(inv["kw"])
+        step = 2 if check_split_phase(inv, volts)["requires_split_phase"] else 1
+        units = max(step, math.ceil(need / kw / step) * step)
+        return (units, units * kw)                     # fewest units first (cabling, space, cost), then the smallest total power
+
+    return min(pool, key=total)
+
+
 def _resolve_equipment(blob: dict) -> dict:
     """Panel/inverter/battery/charge-controller/monitoring currently in
     play — scratch first (a live selection this session), else whatever was
@@ -128,7 +164,7 @@ def _resolve_equipment(blob: dict) -> dict:
     panels, inverters, batteries, charge_controllers, monitoring_devices = _catalog()
 
     panel_id = s6.get("panel_id") or current.get("panel_id") or (panels[0]["id"] if panels else None)
-    inverter_id = s6.get("inverter_id") or current.get("inverter_id") or (inverters[0]["id"] if inverters else None)
+    inverter_id = s6.get("inverter_id") or current.get("inverter_id") or ((_suggest_inverter(inverters, blob) or {}).get("id"))
     battery_id = s6.get("battery_id") or current.get("battery_id") or (batteries[0]["id"] if batteries else None)
     cc_id = s6.get("charge_controller_id") or current.get("charge_controller_id") or (
         charge_controllers[0]["id"] if charge_controllers else None
@@ -142,7 +178,7 @@ def _resolve_equipment(blob: dict) -> dict:
         "panels": panels, "inverters": inverters, "batteries": batteries,
         "charge_controllers": charge_controllers, "monitoring_devices": monitoring_devices,
         "panel": _find(panels, panel_id) or (panels[0] if panels else None),
-        "inverter": _find(inverters, inverter_id) or (inverters[0] if inverters else None),
+        "inverter": _find(inverters, inverter_id) or _suggest_inverter(inverters, blob),
         "battery": _find(batteries, battery_id) or (batteries[0] if batteries else None),
         "cc": _find(charge_controllers, cc_id) or (charge_controllers[0] if charge_controllers else None),
         "monitoring": _find(monitoring_devices, monitoring_id),
@@ -172,7 +208,7 @@ def select_equipment(blob: dict, form) -> dict:
         return posted or s6.get(field) or (items[0]["id"] if items else None)
 
     panel_id = _pick("panel_id", panels)
-    inverter_id = _pick("inverter_id", inverters)
+    inverter_id = (form.get("inverter_id") or "").strip() or s6.get("inverter_id") or (_suggest_inverter(inverters, blob) or {}).get("id")
     battery_id = _pick("battery_id", batteries)
     cc_id = _pick("charge_controller_id", charge_controllers)
     monitoring_id = (form.get("monitoring_id") or "").strip() or None
@@ -412,6 +448,18 @@ def _hybrid_savings_pct(
 # same idea gz_s6_equipment.py's `_resolve_chosen()` embodies).
 
 
+def _fleet_mode(blob: dict) -> bool:
+    """Objetivos sizes from the fleet's real data: in an off-grid system the sun left over once the battery is full is expected, so the
+    "arreglo sobredimensionado" low-use warning is noise there (Oscar, 2026-12-08)."""
+    try:
+        from webapp.wizard_steps import s6_objetivos
+
+        eff = s6_objetivos.effective_goals(blob)
+        return s6_objetivos._uses_fleet(eff["system_type"], eff["goals"])
+    except Exception:                                   # noqa: BLE001
+        return False
+
+
 def _compute(blob: dict, vid: str | None = None) -> dict:
     s6 = _s6og(blob)
     consumption = blob.get("consumption") or {}
@@ -612,6 +660,7 @@ def _compute(blob: dict, vid: str | None = None) -> dict:
         "base_inverter_qty": base_inverter_qty, "base_inverter_power_w": base_inverter_power_w,
         "is_hybrid_grid": is_hybrid_grid,
         "hybrid_savings_enabled": hybrid_savings_enabled, "whole_home_avg_kwh_month": whole_home_avg_kwh_month,
+        "fleet_mode": _fleet_mode(blob),
         "scenarios": scenarios, "scenario_source": scenario_source, "using_manual": using_manual,
         "selected_scenario_label": selected_scenario_label, "valid_scenarios": valid_scenarios,
         "m_series": m_series, "m_strings": m_strings, "m_battery_count": m_battery_count,
@@ -812,7 +861,8 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
     for s in scenarios:
         bank = s["battery"]
         # Goal-driven scenarios are confirmed against the real fleet (weather + load patterns); informational, best-effort.
-        real = _sim_check.build(blob, {"system_kw": s["system_kw"], "battery_installed_kwh": bank["total_kwh_installed"]}) \
+        real = _sim_check.build(blob, {"system_kw": s["system_kw"], "battery_installed_kwh": bank["total_kwh_installed"],
+                                       "tier": _SCENARIO_TIER.get(s["scenario"])}) \
             if c["scenario_source"] == "goals" else None
         scenario_rows.append({
             "escenario": s["scenario"], "label": s["label"],
@@ -1015,7 +1065,7 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
             utilization_ctx = {
                 "util_pct": util_pct, "used_kwh": used_kwh, "curtailed_kwh": curtailed_kwh,
                 "chart_html": fig_to_fragment(og_solar_utilization_fig(used_kwh, curtailed_kwh, util_pct, is_hybrid_grid)),
-                "oversized": util_pct < 50 and not is_hybrid_grid,
+                "oversized": util_pct < 50 and not is_hybrid_grid and not c.get("fleet_mode"),
             }
 
         seasonal_ctx = None
@@ -1091,6 +1141,7 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
         sim_check_ctx = sim_check.build(blob, {
             "system_kw": float(c["display_array_kw"]),
             "battery_installed_kwh": float(c["battery_bank"].get("total_kwh_installed") or 0),
+            "tier": "optimo" if using_manual else _SCENARIO_TIER.get(selected_scenario_label, "optimo"),
         })
 
     # Installed panels vs. the roof area stated in Objetivos (informational; None when no roof area was stated).
@@ -1122,7 +1173,7 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
     return {
         "goals_check": goals_check_ctx,
         "coupling_ui": coupling_ui,
-        "scenario_source": c["scenario_source"],
+        "scenario_source": c["scenario_source"], "fleet_mode": c.get("fleet_mode", False),
         "sim_check": sim_check_ctx,
         "roof_fit": roof_fit_ctx,
         "goals_verdict": goals_verdict_ctx,

@@ -801,6 +801,8 @@ def build_from_wizard_blob(
                          or site.get("address")
                          or _site_location(site)),
             "nise":     client_data.get("nise") or "N/A",
+            # Proyecto / espacio (migration 075): the proposals row is the source of truth, the blob a fallback.
+            "project":  proposal.get("project_label") or client_data.get("project_label") or "",
         },
         "system_type_label": sys_labels.get(proposal.get("system_type", "grid_zero"), "Grid Zero"),
         "intro_lines":       [_proposal_text] if _proposal_text else [],

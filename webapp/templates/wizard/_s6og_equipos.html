@@ -324,12 +324,12 @@
             {% if c.autonomy_days is not none %}<span>🔋 Autonomía sin sol: <b>{{ '%.2f'|format(c.autonomy_days) }} días</b></span><br>{% endif %}
             {% if rl.soc_typ_pct is not none %}<span>🔋 Nivel mínimo típico: <b>{{ '%.0f'|format(rl.soc_typ_pct) }}%</b> <span style="color:#6b7280;">(un día normal, antes del amanecer)</span></span><br>{% endif %}
             {% if rl.days_year is defined and rl.days_year is not none %}
-            <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} Clima real ({{ rl.years }} años): <b>{{ '%.1f'|format(rl.days_year) }}</b> días/año sin cubrir (meta ≤ {{ '%g'|format(rl.days_target) }}) · peor año <b>{{ '%.0f'|format(rl.days_year_worst) }}</b></span><br>
+            <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} Clima real ({{ rl.years }} años): <b>{{ '%.1f'|format(rl.days_year) }}</b> días/año sin cubrir (meta ≤ {{ '%g'|format(rl.days_target) }}) · peor año <b>{{ '%.0f'|format(rl.days_year_worst) }}</b>{% if rl.served_pct is not none %} · cumple en <b>{{ '%.0f'|format(rl.served_pct) }}%</b> de los {{ rl.patterns }} hogares de la flota (meta ≥ {{ '%.0f'|format(rl.share_pct) }}%{% if rl.growth_pct %}, con {{ '%.0f'|format(rl.growth_pct) }} % más consumo{% endif %}){% endif %}</span><br>
             {% else %}
             <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} Con clima real: apagón el <b>{{ '%.1f'|format(rl.fail_pct) }}%</b> de los días · el más largo <b>{{ '%.0f'|format(rl.streak) }}</b> día(s)</span><br>
             {% endif %}
           {% elif rl %}
-            <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} Datos reales: <b>{{ '%.0f'|format(rl.nights_ok_pct) }}%</b> de noches cubiertas{% if rl.outage_cover_pct is not none %} · <b>{{ '%.0f'|format(rl.outage_cover_pct) }}%</b> de cortes aguantados{% endif %}</span><br>
+            <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} {% if rl.years %}Clima real ({{ rl.years }} años){% else %}Datos reales{% endif %}: {% if rl.outage_cover_pct is not none %}<b>{{ '%.0f'|format(rl.outage_cover_pct) }}%</b> de cortes aguantados (meta ≥ {{ '%.0f'|format(rl.outage_target) }}%) · {% endif %}<b>{{ '%.0f'|format(rl.nights_ok_pct) }}%</b> de noches cubiertas{% if rl.judge_night %} (meta ≥ {{ '%.0f'|format(rl.night_target) }}%){% endif %}{% if rl.growth_pct %}, con {{ '%.0f'|format(rl.growth_pct) }} % más consumo{% endif %}</span><br>
           {% endif %}
           {% elif c.bank.unmet_load_days == 0 %}
             <span style="color:#166534;">✅ Recarga completa: <b>{{ '%.0f'|format(c.bank.days_full_pct) }}%</b> de los días (simulado sobre un año real de irradiancia)</span><br>
@@ -352,7 +352,7 @@
         {% if scenario_source != 'goals' and c.bank.unmet_load_days == 0 and c.bank.longest_low_soc_streak_days > 5 %}
           <div class="s6og-note">ℹ️ Hasta {{ c.bank.longest_low_soc_streak_days }} días seguidos por debajo del SoC objetivo en el año simulado — no implica falla, pero es ciclado más profundo/prolongado de lo ideal.</div>
         {% endif %}
-        {% if c.bank.utilization_pct < 50 and not is_hybrid_grid %}
+        {% if c.bank.utilization_pct < 50 and not is_hybrid_grid and not fleet_mode %}
           <div class="s6og-note">⚠️ Solo el {{ '%.0f'|format(c.bank.utilization_pct) }}% de la generación se aprovecha — arreglo sobredimensionado para esta batería/consumo.</div>
         {% endif %}
         {% if c.inverter_headroom_tight and not c.inverter_growth_added %}

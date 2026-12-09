@@ -1,27 +1,32 @@
 {
-  "as_of": "2026-11-11",
+  "as_of": "2026-12-08",
   "source": "vrm.site_samples, 15-minute load averages",
   "n_sites": 23,
-  "days_median": 95.0,
+  "days_median": 122.0,
   "fit": {
-    "a": 4.2505,
-    "b": 0.8123,
-    "resid_sd_log": 0.4383,
-    "avg_kw_min": 0.113,
-    "avg_kw_max": 6.018
+    "a": 4.2337,
+    "b": 0.801,
+    "resid_sd_log": 0.4544,
+    "avg_kw_min": 0.116,
+    "avg_kw_max": 5.942
+  },
+  "fit_max": {
+    "a": 7.3206,
+    "b": 0.6706,
+    "resid_sd_log": 0.5117
   },
   "duration": {
     "3x": {
-      "time_pct": 2.4,
-      "run_p95_h": 1.0
+      "time_pct": 2.9,
+      "run_p95_h": 0.88
     },
     "4x": {
-      "time_pct": 0.8,
+      "time_pct": 0.7,
       "run_p95_h": 0.75
     }
   },
   "inverter_over_max": {
-    "n": 12,
+    "n": 11,
     "median": 2.04
   }
 }

@@ -113,7 +113,7 @@ def _inverter_fields(src):
     return [
         {"key": "brand", "label": "Marca *", "type": "text", "value": src.get("brand", "")},
         {"key": "model", "label": "Modelo *", "type": "text", "value": src.get("model", "")},
-        {"key": "kw", "label": "Potencia (kW) *", "type": "number", "step": "0.1", "value": src.get("kw", "")},
+        {"key": "kw", "label": "Potencia continua (kW) * — en W reales a 25 °C, no VA (p. ej. MultiPlus-II 3000 VA = 2.4)", "type": "number", "step": "0.1", "value": src.get("kw", "")},
         {"key": "type", "label": "Tipo", "type": "select", "value": src.get("type", "string_inverter"),
          "options": [("string_inverter", "Inversor de string"), ("microinverter", "Microinversor"), ("hybrid", "Híbrido")]},
         {"key": "phase", "label": "Fase", "type": "select", "value": src.get("phase", "single"),

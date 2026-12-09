@@ -40,7 +40,7 @@
               hx-trigger="click[toggleDetail('{{ r.id }}')]">
             <td><span class="status-dot" style="background:{{ r.dot_color }};"></span></td>
             <td>{{ r.quote_str }}</td>
-            <td>{{ r.client_name }}</td>
+            <td>{{ r.client_name }}{% if r.project_label %}<div style="font-size:11.5px;color:#64748b;margin-top:2px;">{{ r.project_label }}</div>{% endif %}</td>
             <td>{{ r.sys_label }}</td>
             <td>{{ r.total_str }}</td>
             <td>{{ r.updated }}</td>

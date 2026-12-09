@@ -191,7 +191,9 @@ BEHAVIOR_DUTY_HOURS_DAY_V1: dict[str, float] = {
     "iluminación interior": 4.5, "iluminacion interior": 4.5,
     "iluminación": 5.0, "iluminacion": 5.0, "luces": 5.0,
     "tomacorriente de telecomunicaciones": 24.0, "tomacorrientes de telecomunicaciones": 24.0,
-    "tomacorriente": 3.0, "tomacorrientes": 3.0,  # general/background receptacle use
+    # general/background receptacle use, per outlet at its full design VA (180 VA): 1 h/day equivalent (was 3.0 until 2026-12-07,
+    # which made outlets alone ~60 % of a house's estimate and the whole estimate ~2.5x the fleet's measured homes)
+    "tomacorriente": 1.0, "tomacorrientes": 1.0,
     "computadora": 6.0, "computador": 6.0, "laptop": 6.0,
     "router": 24.0, "módem": 24.0, "modem": 24.0,  # always on
     "reloj": 24.0, "cargadores": 2.0, "cargador": 2.0,
@@ -855,6 +857,27 @@ def default_demand_factor_pct(category: str | None) -> float:
     return DEMAND_FACTOR_DEFAULTS_V1.get(category, _DEMAND_FACTOR_DEFAULT_FALLBACK)
 
 
+# NEC 220.42 (dwelling general lighting + general-use receptacles): first 3 000 VA at 100 %, 3 001-120 000 VA at 35 %, rest at 25 %.
+# Applied to the lighting + general-outlet lines of a list as ONE group (that is how the table works), and only ever LOWERS their
+# default factor (a small house stays at the behavior_driven default, a big one goes down with the table). A factor the engineer typed
+# on a line always wins.
+_NEC_GENERAL_KEYWORDS = ("iluminación", "iluminacion", "luces", "luz", "lámpara", "lampara", "tomacorriente", "toma ")
+_NEC_EXCLUDE_KEYWORDS = ("telecomunicaciones", "240", "dedicad", "cocina", "lavand", "secador", "microondas", "horno")
+
+
+def nec_general_factor(total_va: float) -> float:
+    """NEC 220.42 demand factor for a dwelling's general lighting + receptacle load of `total_va` VA (blended over the whole load)."""
+    if total_va <= 0:
+        return 1.0
+    demand = min(total_va, 3000.0) + 0.35 * max(0.0, min(total_va, 120000.0) - 3000.0) + 0.25 * max(0.0, total_va - 120000.0)
+    return demand / total_va
+
+
+def _is_nec_general(name: str, category: str) -> bool:
+    n = f" {(name or '').lower()} "
+    return category == "behavior_driven" and any(k in n for k in _NEC_GENERAL_KEYWORDS) and not any(k in n for k in _NEC_EXCLUDE_KEYWORDS)
+
+
 def compute_demand_load(lines: list[dict]) -> dict:
     """
     Translates installed (nameplate) power into demanded (design) power,
@@ -962,6 +985,14 @@ def build_load_profile(
     discretionary_answers = discretionary_answers or {}
     lines: list[dict] = []
 
+    def _cat(load):
+        o = load.get("category")
+        return o if o in CATEGORIES else classify_load_category(load["name"])
+
+    nec_va = sum(float(l.get("nameplate_kw") or 0) * 1000.0 * int(l.get("quantity") or 1)
+                 for l in loads if _is_nec_general(l["name"], _cat(l)))
+    nec_factor = nec_general_factor(nec_va)
+
     for load in loads:
         name = load["name"]
         qty = int(load.get("quantity") or 1)
@@ -970,7 +1001,12 @@ def build_load_profile(
         override = load.get("category")
         category = override if override in CATEGORIES else classify_load_category(name)
         demand_factor_pct = load.get("demand_factor_pct")
-        demand_factor_pct = float(demand_factor_pct) if demand_factor_pct is not None else default_demand_factor_pct(category)
+        if demand_factor_pct is not None:
+            demand_factor_pct = float(demand_factor_pct)
+        elif _is_nec_general(name, category):
+            demand_factor_pct = min(default_demand_factor_pct(category), nec_factor)
+        else:
+            demand_factor_pct = default_demand_factor_pct(category)
         duty_override = load.get("duty_hours_day")
 
         if category == "behavior_driven":

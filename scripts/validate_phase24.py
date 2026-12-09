@@ -918,6 +918,14 @@ def check_fleet_peak_profile() -> int:
         d = fpk.design_peak_kw(67.2, 48.0, 5.0)                 # fleet high for a 2 kW average is ~11.6 kW
         expect("design peak: the fleet lowers a big calculated peak", d["basis"] == "fleet" and abs(d["used_kw"] - e["high_kw"]) < 1e-9 and d["calc_kw"] == 67.2)
         expect("design peak never drops below the biggest single load", fpk.design_peak_kw(67.2, 48.0, 20.0)["used_kw"] == 20.0)
+    prof_max = {**prof, "fit_max": {"a": 7.0, "b": 0.7, "resid_sd_log": 0.5}}
+    with mock.patch.object(fpk, "peak_profile", lambda: prof_max):
+        m = fpk.peak_for_consumption(48.0)
+        want_m = 7.0 * 2.0 ** 0.7
+        expect("the highest 15-min peak follows its own fit, 1 site in 4 above the trend", abs(m["max_typical_kw"] - want_m) < 1e-9
+               and abs(m["max_high_kw"] - want_m * 1.4011) < 0.01)
+        expect("design peak uses the highest 15-min peak when the snapshot has it", abs(fpk.design_peak_kw(67.2, 48.0, 5.0)["used_kw"] - m["max_high_kw"]) < 1e-9)
+    with mock.patch.object(fpk, "peak_profile", lambda: prof):
         expect("design peak never exceeds the calculated peak", fpk.design_peak_kw(5.0, 48.0, 1.0)["used_kw"] == 5.0 and fpk.design_peak_kw(5.0, 48.0, 1.0)["basis"] == "calculated")
     with mock.patch.object(fpk, "peak_profile", lambda: None):
         expect("without the snapshot there is no profile peak", fpk.peak_for_consumption(48.0) is None)
