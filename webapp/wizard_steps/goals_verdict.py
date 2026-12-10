@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from webapp.wizard_steps import s6_objetivos
 
-_WORST = {"ok": 0, "justo": 1, "sobre": 1, "bajo": 2}
+_WORST = {"ok": 0, "holgado": 0, "justo": 1, "sobre": 1, "bajo": 2}
 
 
 def fleet_medians(blob: dict) -> dict | None:
@@ -50,11 +50,18 @@ def _sim_rows(sc: dict) -> list[dict]:
     ok = lambda good: "ok" if good else "bajo"          # noqa: E731
     if sc["kind"] == "off_grid":
         if sc.get("days_year") is not None and sc.get("served_pct") is not None:
+            meta = (f"abastecer la carga y recargar la batería al 100 % al menos el {sc['full_target']:.0f} % de los días (escenario Mínimo)"
+                    if sc.get("tier") == "piso" else
+                    f"≤ {sc['days_target']:g} días/año sin cubrir, ningún día en el peor año y recarga al 100 % al menos el {sc['full_target']:.0f} % de los días")
             rows = [_row("Hogares de la flota en que se cumple la meta", f"{sc['served_pct']:.0f} %", f"≥ {sc['share_pct']:.0f} %",
                          ok(sc["served_pct"] >= sc["share_pct"] - 1e-9), source=src,
-                         note=(f"Meta: ≤ {sc['days_target']:g} días/año sin cubrir y ningún día en el peor año, con {sc['years']} años de clima real de "
+                         note=(f"Meta: {meta}, con {sc['years']} años de clima real de "
                                f"{sc['zone_label']} y el patrón de consumo de cada uno de los {sc['patterns']} hogares de la flota. "
-                               f"El hogar en esa posición: {sc['days_year']:.1f} días/año, peor año {sc['days_year_worst']:.0f}."))]
+                               f"El hogar en esa posición: {sc['days_year']:.1f} días/año sin cubrir, peor año {sc['days_year_worst']:.0f}."))]
+            if sc.get("full_days_pct") is not None:
+                rows.append(_row("Días que la batería se recarga al 100 %", f"{sc['full_days_pct']:.0f} %", f"≥ {sc['full_target']:.0f} %",
+                                 ok(sc["full_days_pct"] >= sc["full_target"] - 0.5), source=src, key="full_days",
+                                 note="Hogar en la posición de la meta, con el sol real de la zona. Más baterías con los mismos paneles bajan este número."))
         elif sc.get("days_year") is not None:
             rows = [_row("Días al año sin cubrir el consumo", f"{sc['days_year']:.1f}", f"≤ {sc['days_target']:g}", ok(sc["days_year"] <= sc["days_target"] + 1e-9),
                          source=src, note=f"Promedio de {sc['years']} años de clima real de {sc['zone_label']} × consumos de la flota. Peor año: {sc['days_year_worst']:.0f} días.")]
@@ -76,6 +83,10 @@ def _sim_rows(sc: dict) -> list[dict]:
     judge_night = sc.get("judge_night", True)
     rows = [_row("Noches cubiertas", f"{sc['nights_ok_pct']:.0f} %", f"≥ {sc['night_target']:.0f} %" if judge_night else "—",
                  ok(sc["nights_ok_pct"] >= sc["night_target"] - 0.5) if judge_night else "info", source=src, note=f"{wx}.{more}")]
+    if sc.get("full_days_pct") is not None:
+        rows.append(_row("Días que la batería se recarga al 100 %", f"{sc['full_days_pct']:.0f} %", f"≥ {sc['full_target']:.0f} %",
+                         ok(sc["full_days_pct"] >= sc["full_target"] - 0.5), source=src, key="full_days",
+                         note="Solo con los paneles (la red no carga la batería). Más baterías con los mismos paneles bajan este número."))
     if sc.get("outage_cover_pct") is not None:
         rows.insert(0, _row("Cortes de red que aguanta", f"{sc['outage_cover_pct']:.0f} %", f"≥ {sc['outage_target']:.0f} %",
                             ok(sc["outage_cover_pct"] >= sc["outage_target"] - 0.5), source=src,

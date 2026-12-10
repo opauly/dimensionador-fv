@@ -709,9 +709,9 @@ def check_goals() -> int:
     st = lambda rows, key: next(r for r in rows if r["key"] == key)["status"]
 
     # ── status rules ──
-    expect("range status: inside ok, <10% under justo, further under bajo, above sobre",
+    expect("range status: inside ok, <10% under justo, further under bajo, above holgado",
            gc.range_status(10, 10, 20) == "ok" and gc.range_status(9.5, 10, 20) == "justo"
-           and gc.range_status(8.9, 10, 20) == "bajo" and gc.range_status(20.1, 10, 20) == "sobre")
+           and gc.range_status(8.9, 10, 20) == "bajo" and gc.range_status(20.1, 10, 20) == "holgado")
     expect("at-least status: meets ok, within 10% justo, else bajo", gc.at_least_status(2.25, 2.25) == "ok"
            and gc.at_least_status(2.1, 2.25) == "justo" and gc.at_least_status(1.9, 2.25) == "bajo")
     expect("kWh goals use 5-point tolerance: 45 ok, 41 justo, 39 bajo",
@@ -740,8 +740,8 @@ def check_goals() -> int:
     half = gc.check_offgrid(tier, band, {**at_spot, "system_kw": o["system_kw"] * 0.5}, og_in)
     near = gc.check_offgrid(tier, band, {**at_spot, "system_kw": band["piso"]["system_kw"] * 0.95}, og_in)
     over = gc.check_offgrid(tier, band, {**at_spot, "system_kw": band["techo"]["system_kw"] * 1.3}, og_in)
-    expect("off-grid PV: a quarter of the sweet spot = bajo, 5% under the Piso = justo, 30% over the Techo = sobre",
-           st(under, "pv") == "bajo" and st(near, "pv") == "justo" and st(over, "pv") == "sobre")
+    expect("off-grid PV: a quarter of the sweet spot = bajo, 5% under the Piso = justo, 30% over the Techo = holgado",
+           st(under, "pv") == "bajo" and st(near, "pv") == "justo" and st(over, "pv") == "holgado")
     expect("worst-month gate: half the sweet spot still covers the load (1.39x), a quarter does not (0.69x)",
            st(half, "worst") == "ok" and st(under, "worst") == "bajo")
     small_bank = gc.check_offgrid(tier, band, {**at_spot, "battery_installed_kwh": 20.0}, og_in)
@@ -807,7 +807,7 @@ def check_goals() -> int:
           "consumption": {"daily_kwh": 12.0, "profile": {"lines": [line(5.0)]}}}
     ctx = glue.build(og, at_spot)
     expect("glue: a grandfathered draft is judged against the default goals and flagged as such; Off-Grid carries the legacy-model note",
-           ctx and ctx["default_goals"] and ctx["legacy_model_note"] and ctx["summary"]["overall"] in ("ok", "justo", "sobre"))
+           ctx and ctx["default_goals"] and ctx["legacy_model_note"] and ctx["summary"]["overall"] in ("ok", "justo", "sobre", "holgado"))
     conf = {**og, "objectives": {"system_type": "off_grid", "preset": "personalizado", "confirmed": True, "source": "user",
             "assumptions": {}, "goals": {**{k: getattr(tier, k) for k in ("reserve_soc_pct", "pv_design_factor", "solar_resource_basis",
                                                                           "inverter_loading_target_pct", "growth_energy_pct", "growth_peak_pct", "expansion_provision")},

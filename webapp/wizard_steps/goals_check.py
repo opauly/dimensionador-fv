@@ -23,6 +23,17 @@ def build(blob: dict, facts: dict) -> dict | None:
                                sp["goals"].get("reduction_target_pct"))
     else:
         rows = gc.check_grid_zero(sp["goal_obj"], sp["band"], facts, sp["ack"])
+    fleet = s6_objetivos._uses_fleet(system_type, sp["goals"])
+    out_rows = []
+    for r in rows:
+        if r["status"] == "holgado" and not r.get("note"):
+            r = {**r, "note": "Más capacidad que el escenario Máximo: cumple con margen extra, a mayor costo."}
+        if fleet and system_type == "off_grid" and r["key"] == "autonomy":
+            # With the fleet's real data the autonomy days no longer size the battery (the simulation below judges it).
+            r = {**r, "status": "info", "status_label": gc.STATUS_LABELS["info"], "target": "—",
+                 "note": "Con datos de la flota la autonomía no define la batería; la simulación con clima real dice si cumple."}
+        out_rows.append(r)
+    rows = out_rows
     return {
         "system_type": system_type,
         "rows": rows,

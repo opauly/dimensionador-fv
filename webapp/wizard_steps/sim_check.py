@@ -58,14 +58,19 @@ def build(blob: dict, facts: dict) -> dict | None:
             judge_night, judge_out = (bool(night_goal), bool(out_goal)) if (out_goal or night_goal) else (True, True)
             night_ok = not judge_night or c["nights_ok_pct"] >= night_t - 0.5
             out_ok = not judge_out or c["outage_cover_pct"] is None or c["outage_cover_pct"] >= out_t - 0.5
-            fails = [t for t, ok in (("la noche", night_ok), ("los cortes de red", out_ok)) if not ok]
+            full_pct = None
+            if zone:                                    # the sun alone must refill the bank on a normal day (the grid never charges it)
+                ev = fs.hybrid_evaluate(ds, zone, daily, [(kwp, batt)], reserve)
+                full_pct = ev[0]["full_days_pct"] if ev else None
+            full_ok = full_pct is None or full_pct >= s6_objetivos.RECHARGE_FULL_PCT - 0.5
+            fails = [t for t, ok in (("la noche", night_ok), ("los cortes de red", out_ok), ("la recarga diaria", full_ok)) if not ok]
             out.update(ok=not fails, fails=fails, nights_ok_pct=c["nights_ok_pct"], night_target=night_t, judge_night=judge_night,
                        outage_cover_pct=c["outage_cover_pct"], outage_target=out_t,
                        zone_label=res.get("zone_label") if zone else None, years=res.get("years") if zone else None,
                        import_pct=c["import_pct"], import_pct_adj=c["import_pct_adj"],
                        battery_min_nights=res["battery_min_nights"], battery_min_backup=res["battery_min_backup"],
                        backup_median_h=c["backup_median_h"], backup_p10_h=c["backup_p10_h"], outages_enough=res["outages"]["enough"],
-                       growth_pct=growth_pct)
+                       growth_pct=growth_pct, full_days_pct=full_pct, full_target=s6_objetivos.RECHARGE_FULL_PCT)
         else:
             days_ok, streak_ok = c["fail_pct_physical"] <= fs.TARGET_FAIL_PCT, c["streak_p90"] <= fs.TARGET_STREAK_DAYS
             fails = [t for t, ok in (("los días con apagón", days_ok), ("el apagón más largo", streak_ok)) if not ok]
@@ -75,17 +80,21 @@ def build(blob: dict, facts: dict) -> dict | None:
                 zone = fs.nearest_zone(ds, (blob.get("site") or {}).get("lat"), (blob.get("site") or {}).get("lon"))
                 # Mínimo: half of the fleet's load patterns; Óptimo: 3 in 4; Máximo: the Óptimo rule with the "crecimiento futuro" load
                 # (s6_objetivos._apply_reliability, Oscar 2026-12-08).
+                # Mínimo (2026-12-09): serves the load and recharges to 100 % on a normal day; Óptimo / Máximo: the days-a-year goal too.
                 tier = facts.get("tier") or "optimo"
                 share = fs.TIER_SHARE_PCT["piso" if tier == "piso" else "optimo"]
                 growth = s6_objetivos._growth_factor(sp["goals"], inputs) if tier == "techo" else 1.0
-                zev = fs.evaluate_zone(ds, zone, daily * growth, kwp, batt, share_pct=share, goal_days=float(goal_days), goal_worst=0.0) if zone else None
+                g_days, g_worst = ((s6_objetivos.MIN_FAIL_DAYS_YEAR, float("inf")) if tier == "piso" else (float(goal_days), 0.0))
+                zev = fs.evaluate_zone(ds, zone, daily * growth, kwp, batt, share_pct=share, goal_days=g_days, goal_worst=g_worst,
+                                       full_goal=s6_objetivos.RECHARGE_FULL_PCT) if zone else None
                 if zev:
                     zev = {**zev, "growth_pct": (growth - 1.0) * 100.0}
             if zev:
                 days_ok = (zev["served_pct"] or 0.0) >= zev["share_pct"] - 1e-9
                 fails = [] if days_ok else ["los días al año sin cubrir"]
                 c = {**c, "soc_typ_pct": zev["soc_typ_pct"]}
-                out.update(days_year=zev["days_year"], days_year_worst=zev["days_year_worst"], days_target=float(goal_days),
+                out.update(days_year=zev["days_year"], days_year_worst=zev["days_year_worst"], days_target=g_days, worst_target=g_worst,
+                           full_days_pct=zev.get("full_days_pct"), full_target=s6_objetivos.RECHARGE_FULL_PCT, tier=tier,
                            served_pct=zev["served_pct"], share_pct=zev["share_pct"], patterns=zev["patterns"], growth_pct=zev["growth_pct"],
                            zone_label=zev["zone_label"], years=zev["years"])
             out.update(ok=not fails, fails=fails, fail_pct=c["fail_pct_physical"], fail_target=fs.TARGET_FAIL_PCT,
@@ -115,4 +124,31 @@ def grid_zero_real(blob: dict, kwp: float, inverter_kw: float) -> dict | None:
         ratio = max(1.0, kwp / inverter_kw) if inverter_kw > 0 else 1.2
         return fs.grid_zero_reduction(ds, zone, avg / 30.4, kwp, ratio)
     except Exception:                                   # noqa: BLE001 — informational, never break Equipos
+        return None
+
+
+def max_batteries(blob: dict, kwp: float, unit_kwh: float, upto: int = 40) -> int | None:
+    """How many batteries of `unit_kwh` this array (kWp) can carry and still recharge them to 100 % on a normal day
+    (s6_objetivos.RECHARGE_FULL_PCT % of the days, zone's real years; the grid never charges a hybrid bank). None when it cannot be
+    worked out (no goals with fleet data, no zone history...)."""
+    try:
+        from calculations import fleet_simulation as fs
+
+        sp = s6_objetivos.sweet_spot(blob)
+        if sp is None or sp["system_type"] not in ("off_grid", "hybrid") or kwp <= 0 or unit_kwh <= 0:
+            return None
+        if not s6_objetivos._uses_fleet(sp["system_type"], sp["goals"]):
+            return None
+        ds = fs.get_dataset()
+        site = blob.get("site") or {}
+        zone = fs.nearest_zone(ds, site.get("lat"), site.get("lon")) if ds else None
+        if not (zone and ds.get("k")):
+            return None
+        hybrid = sp["system_type"] == "hybrid"
+        daily = float(sp["inputs"]["critical_daily_kwh"] if hybrid else sp["inputs"]["daily_kwh"])
+        reserve = float(sp["goals"].get("reserve_soc_pct") or 30.0) if hybrid else None
+        best = fs.max_battery_for_recharge(ds, zone, daily, float(kwp), [n * unit_kwh for n in range(1, upto + 1)],
+                                           full_pct=s6_objetivos.RECHARGE_FULL_PCT, hybrid_reserve_pct=reserve)
+        return None if best is None else int(round(best / unit_kwh))
+    except Exception:                                   # noqa: BLE001 — informational
         return None

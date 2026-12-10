@@ -10,7 +10,9 @@ Status vocabulary (one per row):
     justo  — a hair short: below the Piso by at most TOLERANCE of its value, or short of a goal by at most the
              tolerance (points for kWh goals, a few percent otherwise).
     bajo   — clearly short: the goal is not met.
-    sobre  — above the Techo: the goal is met but the extra equipment is over-building.
+    holgado — above the Techo on a capacity row (panels, battery, inverter): the goal is met with room to spare. More
+             capacity than the Máximo is not a fault, only more cost (Oscar, 2026-12-09), so it does not lower the verdict.
+    sobre  — above a limit where the excess is wasted (e.g. a DC/AC ratio the MPPT clips).
     info   — worth showing, not a pass/fail.
 
 The tolerances are provisional (to be tuned with Oscar once real quotes have been compared).
@@ -25,7 +27,7 @@ TOLERANCE = 0.10             # share of the Piso / goal that still reads as "jus
 TOLERANCE_POINTS = 5.0       # percentage points, for kWh-reduction goals and inverter loading
 TOLERANCE_RATIO = 0.05       # DC/AC ratio
 
-STATUS_LABELS = {"ok": "Cumple", "justo": "Justo", "bajo": "No cumple", "sobre": "Sobre el máximo", "info": "Informativo"}
+STATUS_LABELS = {"ok": "Cumple", "justo": "Justo", "bajo": "No cumple", "sobre": "Sobre el máximo", "holgado": "Holgado", "info": "Informativo"}
 
 
 # ── status rules ─────────────────────────────────────────────────────────
@@ -37,7 +39,7 @@ def range_status(value, piso, techo, tol: float = TOLERANCE) -> str:
     if value < piso:
         return "justo" if value >= piso * (1.0 - tol) else "bajo"
     if value > techo:
-        return "sobre"
+        return "holgado"
     return "ok"
 
 
@@ -79,7 +81,7 @@ def _band_cols(band: dict, key: str) -> tuple:
 
 
 def summarize(rows: list[dict]) -> dict:
-    counts = {k: sum(1 for r in rows if r["status"] == k) for k in ("ok", "justo", "bajo", "sobre")}
+    counts = {k: sum(1 for r in rows if r["status"] == k) for k in ("ok", "justo", "bajo", "sobre", "holgado")}
     parts = []
     if counts["ok"]:
         parts.append(f"{counts['ok']} cumple" if counts["ok"] == 1 else f"{counts['ok']} cumplen")
@@ -87,6 +89,8 @@ def summarize(rows: list[dict]) -> dict:
         parts.append(f"{counts['justo']} justo" if counts["justo"] == 1 else f"{counts['justo']} justos")
     if counts["bajo"]:
         parts.append(f"{counts['bajo']} no cumple" if counts["bajo"] == 1 else f"{counts['bajo']} no cumplen")
+    if counts["holgado"]:
+        parts.append(f"{counts['holgado']} holgado" if counts["holgado"] == 1 else f"{counts['holgado']} holgados")
     if counts["sobre"]:
         parts.append(f"{counts['sobre']} sobre el máximo")
     worst = "bajo" if counts["bajo"] else "justo" if counts["justo"] else "sobre" if counts["sobre"] else "ok"

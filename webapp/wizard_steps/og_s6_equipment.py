@@ -916,6 +916,7 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
                        + f" (usa {m['inputs_used']} de {m['mppt_inputs']} entradas)") if m.get("mppt_inputs") else None,
             "can_select": bool(m.get("within_limits")),
             "proj": mp,
+            "max_batteries": _sim_check.max_batteries(blob, float(m["system_kw"]), float(battery["capacity_kwh"])) if c.get("fleet_mode") else None,
             "savings_pct": _savings(m["system_kw"], mp["daily_generation"], battery_kwh=mp["battery_kwh"]) if (mp and hybrid_savings_enabled) else None,
         }
 

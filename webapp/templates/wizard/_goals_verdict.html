@@ -20,7 +20,7 @@
         <td class="r">{{ r.achieved }}</td>
         <td class="r">{{ r.target }}</td>
         {% if gv.fleet %}<td class="r" style="color:#1d4ed8;">{{ gv.fleet.get(r.key, '') if r.key else '' }}</td>{% endif %}
-        <td class="st {{ r.status }}">{{ {'ok': '✅', 'justo': '⚠️', 'bajo': '❌', 'sobre': '⚠️', 'info': 'ℹ️'}[r.status] }} {{ r.status_label }}</td>
+        <td class="st {{ r.status }}">{{ {'ok': '✅', 'justo': '⚠️', 'bajo': '❌', 'sobre': '⚠️', 'holgado': '🔼', 'info': 'ℹ️'}[r.status] }} {{ r.status_label }}</td>
       </tr>
       {% endfor %}
     </tbody>
