@@ -76,7 +76,7 @@ def build(blob: dict, facts: dict) -> dict | None:
             fails = [t for t, ok in (("los días con apagón", days_ok), ("el apagón más largo", streak_ok)) if not ok]
             zev = None
             goal_days = sp["goals"].get("max_fail_days_year")
-            if goal_days:                               # the zone's 5 real years replace the fleet window as the verdict
+            if goal_days is not None:                   # the zone's 5 real years replace the fleet window as the verdict
                 zone = fs.nearest_zone(ds, (blob.get("site") or {}).get("lat"), (blob.get("site") or {}).get("lon"))
                 # Mínimo: half of the fleet's load patterns; Óptimo: 3 in 4; Máximo: the Óptimo rule with the "crecimiento futuro" load
                 # (s6_objetivos._apply_reliability, Oscar 2026-12-08).
@@ -84,7 +84,7 @@ def build(blob: dict, facts: dict) -> dict | None:
                 tier = facts.get("tier") or "optimo"
                 share = fs.TIER_SHARE_PCT["piso" if tier == "piso" else "optimo"]
                 growth = s6_objetivos._growth_factor(sp["goals"], inputs) if tier == "techo" else 1.0
-                g_days, g_worst = ((s6_objetivos.MIN_FAIL_DAYS_YEAR, float("inf")) if tier == "piso" else (float(goal_days), 0.0))
+                g_days, g_worst = ((s6_objetivos.MIN_FAIL_DAYS_YEAR, float("inf")) if tier == "piso" else (float(goal_days), s6_objetivos.worst_year_goal(sp["goals"])))
                 zev = fs.evaluate_zone(ds, zone, daily * growth, kwp, batt, share_pct=share, goal_days=g_days, goal_worst=g_worst,
                                        full_goal=s6_objetivos.RECHARGE_FULL_PCT) if zone else None
                 if zev:

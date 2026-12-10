@@ -7,7 +7,8 @@
     <ul>
     {% if rl.kind == 'off_grid' %}
       {% if rl.days_year is defined and rl.days_year is not none %}
-      <li>Sin cubrir: <b>{{ '%.1f'|format(rl.days_year) }}</b> días/año <span class="u">(peor año {{ '%.0f'|format(rl.days_year_worst) }} · meta ≤ {{ '%g'|format(rl.days_target|round(1)) }})</span></li>
+      <li>Sin cubrir: <b>{{ '%.1f'|format(rl.days_year) }}</b> días/año <span class="u">(meta ≤ {{ '%g'|format(rl.days_target|round(1)) }})</span></li>
+      <li>Peor año: <b>{{ '%.0f'|format(rl.days_year_worst) }}</b> días{% if rl.worst_target is defined and rl.worst_target is not none and rl.worst_target < 1000 %} <span class="u">(meta ≤ {{ '%g'|format(rl.worst_target) }})</span>{% endif %}</li>
       {% if rl.served_pct is not none %}<li>Hogares de la flota: <b>{{ '%.0f'|format(rl.served_pct) }} %</b> <span class="u">(meta ≥ {{ '%.0f'|format(rl.share_pct) }} %)</span></li>{% endif %}
       {% else %}
       <li>Días con apagón: <b>{{ '%.1f'|format(rl.fail_pct) }} %</b> <span class="u">(el más largo {{ '%.0f'|format(rl.streak) }} día(s))</span></li>

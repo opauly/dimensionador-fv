@@ -52,7 +52,7 @@ def _sim_rows(sc: dict) -> list[dict]:
         if sc.get("days_year") is not None and sc.get("served_pct") is not None:
             meta = (f"abastecer la carga y recargar la batería al 100 % al menos el {sc['full_target']:.0f} % de los días (escenario Mínimo)"
                     if sc.get("tier") == "piso" else
-                    f"≤ {sc['days_target']:g} días/año sin cubrir, ningún día en el peor año y recarga al 100 % al menos el {sc['full_target']:.0f} % de los días")
+                    f"≤ {sc['days_target']:g} días/año sin cubrir{', ningún día en el peor año' if sc.get('worst_target') == 0 else ''} y recarga al 100 % al menos el {sc['full_target']:.0f} % de los días")
             rows = [_row("Hogares de la flota en que se cumple la meta", f"{sc['served_pct']:.0f} %", f"≥ {sc['share_pct']:.0f} %",
                          ok(sc["served_pct"] >= sc["share_pct"] - 1e-9), source=src,
                          note=(f"Meta: {meta}, con {sc['years']} años de clima real de "
