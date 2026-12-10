@@ -916,9 +916,19 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
                        + f" (usa {m['inputs_used']} de {m['mppt_inputs']} entradas)") if m.get("mppt_inputs") else None,
             "can_select": bool(m.get("within_limits")),
             "proj": mp,
-            "max_batteries": _sim_check.max_batteries(blob, float(m["system_kw"]), float(battery["capacity_kwh"])) if c.get("fleet_mode") else None,
+            # Same real-data verdict and autonomy as the scenario cards, judged like the manual design is at the end (the Óptimo's goals).
+            "real": _sim_check.build(blob, {"system_kw": m["system_kw"], "battery_installed_kwh": mp["battery_kwh"], "tier": "optimo"})
+                    if (mp and c["scenario_source"] == "goals") else None,
             "savings_pct": _savings(m["system_kw"], mp["daily_generation"], battery_kwh=mp["battery_kwh"]) if (mp and hybrid_savings_enabled) else None,
         }
+        from calculations import design_targets as dt
+
+        rl_m = manual_ctx["real"]
+        manual_ctx["autonomy_days"] = (dt.offgrid_autonomy_days_achieved(mp["battery_kwh"], daily_kwh, min(100.0 - float(rl_m["reserve_pct"]), dod_pct))
+                                       if (rl_m and rl_m.get("kind") == "off_grid" and mp and daily_kwh > 0) else None)
+
+    # Daily recharge by array size (a guide for Opción 2): loaded after the page, it takes a few seconds — see recharge_context().
+    recharge_lazy = bool(c.get("fleet_mode") and c["scenario_source"] == "goals")
 
     # ── Chosen config ──────────────────────────────────────────────────────
     chosen = c["chosen"]
@@ -1197,7 +1207,7 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
         "valid_scenarios_count": len(c["valid_scenarios"]),
         "hybrid_savings_enabled": hybrid_savings_enabled,
         "using_manual": using_manual,
-        "manual": manual_ctx,
+        "manual": manual_ctx, "recharge_lazy": recharge_lazy,
         "chosen": chosen_ctx,
         "ac": ac_ctx,
         "dim": dim_ctx,
@@ -1209,3 +1219,17 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
         ),
         "can_continue": bool(chosen) and is_valid,
     }
+
+
+def recharge_context(blob: dict) -> dict:
+    """`paso/7/og/recarga`: how many batteries each panel count recharges to 100 % on a normal day (real weather of the zone), folded
+    into ranges, with the Opción 2 panel count marked. Its own request because the replay takes a few seconds."""
+    from webapp.wizard_steps import sim_check
+
+    c = _compute(blob)
+    if c.get("no_catalog") or c.get("no_daily_kwh") or not c.get("fleet_mode") or c.get("scenario_source") != "goals":
+        return {"recharge_ranges": None, "manual_panels": None}
+    m = c.get("m")
+    top = max([int(sc["total_panels"]) for sc in c["scenarios"]] + [int(m["total_panels"]) if m else 0])
+    ranges = sim_check.recharge_ranges(blob, float(c["panel"]["wp"]), float(c["battery"]["capacity_kwh"]), list(range(2, top + 5, 2)))
+    return {"recharge_ranges": ranges, "manual_panels": int(m["total_panels"]) if m else None}

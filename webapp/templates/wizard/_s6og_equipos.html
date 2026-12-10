@@ -1,3 +1,29 @@
+{# Real-data verdict of one design (scenario card or Opción 2), short: a status line and sub-bullets. #}
+{% macro real_block(rl, autonomy) %}
+  {% if rl and rl.pending %}<span style="color:#6b7280;">⏳ Prueba con datos reales en preparación…</span><br>
+  {% elif rl %}
+  <div class="s6og-real {{ 'ok' if rl.ok else 'bad' }}">
+    <div>{{ '✅' if rl.ok else '❌' }} <b>{% if rl.years %}Clima real · {{ rl.years }} años{% else %}Datos reales{% endif %}</b>{% if rl.growth_pct %} <span class="u">· con +{{ '%.0f'|format(rl.growth_pct) }} % de consumo</span>{% endif %}</div>
+    <ul>
+    {% if rl.kind == 'off_grid' %}
+      {% if rl.days_year is defined and rl.days_year is not none %}
+      <li>Sin cubrir: <b>{{ '%.1f'|format(rl.days_year) }}</b> días/año <span class="u">(peor año {{ '%.0f'|format(rl.days_year_worst) }} · meta ≤ {{ '%g'|format(rl.days_target|round(1)) }})</span></li>
+      {% if rl.served_pct is not none %}<li>Hogares de la flota: <b>{{ '%.0f'|format(rl.served_pct) }} %</b> <span class="u">(meta ≥ {{ '%.0f'|format(rl.share_pct) }} %)</span></li>{% endif %}
+      {% else %}
+      <li>Días con apagón: <b>{{ '%.1f'|format(rl.fail_pct) }} %</b> <span class="u">(el más largo {{ '%.0f'|format(rl.streak) }} día(s))</span></li>
+      {% endif %}
+      {% if rl.full_days_pct is not none %}<li>Recarga al 100 %: <b>{{ '%.0f'|format(rl.full_days_pct) }} %</b> de los días</li>{% endif %}
+      {% if rl.soc_typ_pct is not none %}<li>Nivel mínimo típico: <b>{{ '%.0f'|format(rl.soc_typ_pct) }} %</b></li>{% endif %}
+      {% if autonomy is not none %}<li>Autonomía sin sol: <b>{{ '%.2f'|format(autonomy) }}</b> días</li>{% endif %}
+    {% else %}
+      {% if rl.outage_cover_pct is not none %}<li>Cortes aguantados: <b>{{ '%.0f'|format(rl.outage_cover_pct) }} %</b> <span class="u">(meta ≥ {{ '%.0f'|format(rl.outage_target) }} %)</span></li>{% endif %}
+      <li>Noches cubiertas: <b>{{ '%.0f'|format(rl.nights_ok_pct) }} %</b>{% if rl.judge_night %} <span class="u">(meta ≥ {{ '%.0f'|format(rl.night_target) }} %)</span>{% endif %}</li>
+      {% if rl.full_days_pct is not none %}<li>Recarga al 100 %: <b>{{ '%.0f'|format(rl.full_days_pct) }} %</b> de los días</li>{% endif %}
+    {% endif %}
+    </ul>
+  </div>
+  {% endif %}
+{% endmacro %}
 {# Off-Grid Step 6 — the whole "Equipos" screen in one swappable region.
    Every action route (equipment select, scenario select, manual
    select/validate) re-renders this ENTIRE fragment from a fresh
@@ -22,6 +48,11 @@
 .s6og-card.manual-sel { border-color:#6366f1; background:#f5f3ff; }
 .s6og-card-title { font-weight:700; font-size:0.88rem; color:#1E2D54; margin-bottom:0.2rem; }
 .s6og-card-desc { font-size:0.72rem; color:#6b7280; margin-bottom:0.4rem; }
+.s6og-real { line-height:1.5; margin:2px 0 6px; } .s6og-real.ok > div { color:#166534; } .s6og-real.bad > div { color:#991b1b; }
+.s6og-real ul { margin:2px 0 0; padding-left:1.25rem; } .s6og-real li { margin:0; } .s6og-real .u { color:#6b7280; font-weight:400; }
+.s6og-rech { margin-top:10px; border:1px solid #e5e7eb; border-radius:6px; padding:6px 10px; font-size:0.8rem; background:#fff; }
+.s6og-rech table { width:100%; border-collapse:collapse; margin-top:4px; } .s6og-rech td { padding:2px 4px; border-top:1px solid #f3f4f6; }
+.s6og-rech tr.cur td { background:#eef2ff; font-weight:700; }
 .s6og-chips { display:flex; gap:0.5rem; flex-wrap:wrap; margin:0.4rem 0 0.7rem; }
 .s6og-chip { background:#f1f5f9; border:1px solid #cbd5e1; border-radius:4px; padding:2px 9px; font-size:0.8rem; }
 .s6og-param-row { display:grid; grid-template-columns:44% 28% 28%; align-items:center; border-radius:4px; padding:3px 10px; margin-bottom:3px; font-size:0.83rem; }
@@ -318,19 +349,7 @@
           <div class="s6og-card-title">{{ c.scenario }} · {{ c.label }} · {{ c.system_kw }} kW</div>
           {% if scenario_source == 'goals' %}
           <div class="s6og-card-desc">{{ '✅' if c.is_valid else '⚠️' }} {{ c.label }} de tus metas</div>
-          {% set rl = c.real %}
-          {% if rl and rl.pending %}<span style="color:#6b7280;">⏳ Prueba con datos reales en preparación…</span><br>
-          {% elif rl and rl.kind == 'off_grid' %}
-            {% if c.autonomy_days is not none %}<span>🔋 Autonomía sin sol: <b>{{ '%.2f'|format(c.autonomy_days) }} días</b></span><br>{% endif %}
-            {% if rl.soc_typ_pct is not none %}<span>🔋 Nivel mínimo típico: <b>{{ '%.0f'|format(rl.soc_typ_pct) }}%</b> <span style="color:#6b7280;">(un día normal, antes del amanecer)</span></span><br>{% endif %}
-            {% if rl.days_year is defined and rl.days_year is not none %}
-            <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} Clima real ({{ rl.years }} años): <b>{{ '%.1f'|format(rl.days_year) }}</b> días/año sin cubrir (meta ≤ {{ '%g'|format(rl.days_target) }}) · peor año <b>{{ '%.0f'|format(rl.days_year_worst) }}</b>{% if rl.served_pct is not none %} · cumple en <b>{{ '%.0f'|format(rl.served_pct) }}%</b> de los {{ rl.patterns }} hogares de la flota (meta ≥ {{ '%.0f'|format(rl.share_pct) }}%{% if rl.growth_pct %}, con {{ '%.0f'|format(rl.growth_pct) }} % más consumo{% endif %}){% endif %}{% if rl.full_days_pct is not none %} · recarga al 100 % el <b>{{ '%.0f'|format(rl.full_days_pct) }}%</b> de los días{% endif %}</span><br>
-            {% else %}
-            <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} Con clima real: apagón el <b>{{ '%.1f'|format(rl.fail_pct) }}%</b> de los días · el más largo <b>{{ '%.0f'|format(rl.streak) }}</b> día(s)</span><br>
-            {% endif %}
-          {% elif rl %}
-            <span style="color:{{ '#166534' if rl.ok else '#991b1b' }};">{{ '✅' if rl.ok else '❌' }} {% if rl.years %}Clima real ({{ rl.years }} años){% else %}Datos reales{% endif %}: {% if rl.outage_cover_pct is not none %}<b>{{ '%.0f'|format(rl.outage_cover_pct) }}%</b> de cortes aguantados (meta ≥ {{ '%.0f'|format(rl.outage_target) }}%) · {% endif %}<b>{{ '%.0f'|format(rl.nights_ok_pct) }}%</b> de noches cubiertas{% if rl.judge_night %} (meta ≥ {{ '%.0f'|format(rl.night_target) }}%){% endif %}{% if rl.full_days_pct is not none %} · recarga al 100 % el <b>{{ '%.0f'|format(rl.full_days_pct) }}%</b> de los días{% endif %}{% if rl.growth_pct %}, con {{ '%.0f'|format(rl.growth_pct) }} % más consumo{% endif %}</span><br>
-          {% endif %}
+          {{ real_block(c.real, c.autonomy_days) }}
           {% elif c.bank.unmet_load_days == 0 %}
             <span style="color:#166534;">✅ Recarga completa: <b>{{ '%.0f'|format(c.bank.days_full_pct) }}%</b> de los días (simulado sobre un año real de irradiancia)</span><br>
           {% else %}
@@ -423,6 +442,11 @@
         {% endif %}
       </div>
     {% endif %}
+    {% if recharge_lazy %}
+      <div id="s6og-recarga" hx-get="{{ url_for('wizard.paso6og_recarga', vid=vid) }}" hx-trigger="load" hx-swap="outerHTML">
+        <div class="s6og-rech" style="color:#6b7280;">🔋 Calculando cuántas baterías recargan los paneles en un día normal…</div>
+      </div>
+    {% endif %}
   </div>
 
   <div>
@@ -440,15 +464,11 @@
       {% if manual.proj %}
         <div class="s6og-card {{ 'manual-sel' if using_manual else '' }}">
           <div class="s6og-card-title">Proyección · {{ manual.design.system_kw }} kW</div>
+          {{ real_block(manual.real, manual.autonomy_days) }}
           ☀️ Generación: <b>{{ '%.2f'|format(manual.proj.daily_generation) }} kWh/día</b><br>
           🔢 Paneles: <b>{{ manual.design.total_panels }}</b> ({{ manual.design.strings }} string(s) de {{ manual.design.panels_per_string }} en serie{% if (manual.design.strings_per_input or 1) > 1 %}, {{ manual.design.strings_per_input }} en paralelo por entrada{% endif %})<br>
           🔌 Inversores: <b>{{ base_inverter_qty }}</b> ({{ '{:,}'.format(base_inverter_power_w) }} W)<br>
           🔋 Baterías: <b>{{ manual.proj.battery_count }}</b> ({{ '%.1f'|format(manual.proj.battery_kwh) }} kWh)<br>
-          {% if manual.max_batteries is not none %}
-            {% if manual.max_batteries == 0 %}<span style="color:#991b1b;">⚠️ Con {{ manual.design.total_panels }} paneles ni 1 batería se recarga al 100 % en un día normal.</span><br>
-            {% elif manual.max_batteries >= 40 %}<span style="color:#166534;">✅ Con {{ manual.design.total_panels }} paneles puedes agregar baterías sin comprometer la recarga diaria: cada noche se gasta lo mismo (la carga), sin importar el tamaño del banco.</span><br>
-            {% else %}<span style="color:{{ '#166534' if manual.proj.battery_count <= manual.max_batteries else '#991b1b' }};">{{ '✅' if manual.proj.battery_count <= manual.max_batteries else '⚠️' }} Con {{ manual.design.total_panels }} paneles, hasta <b>{{ manual.max_batteries }}</b> baterías se recargan al 100 % en un día normal.</span><br>{% endif %}
-          {% endif %}
           {% if manual.proj.covers %}
             <span style="color:#166534;">✅ Cubre el consumo diario</span><br>
           {% else %}

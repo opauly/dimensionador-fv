@@ -462,7 +462,7 @@ def check_wizard_numbering() -> int:
             if not (resp.status_code == 303 and target(resp) == str(n - 2)):
                 bad.append(f"{rule} -> {resp.status_code} {target(resp)}")
         expect(f"all {guarded} routes at steps 7-10 reject a request one step too far (guard number matches the path)",
-               guarded == 24 and not bad, "; ".join(bad[:3]) or f"expected 24 routes (Equipos 10, Instalación 2, Costos 8, Revisión 4), found {guarded}")
+               guarded == 25 and not bad, "; ".join(bad[:3]) or f"expected 25 routes (Equipos 11, Instalación 2, Costos 8, Revisión 4), found {guarded}")
 
         # ── Objetivos gate (plan §1.8): server-side, every route, grandfathering ──
         d = mk({"step_reached": 6, "wizard_rev": 3})

@@ -127,15 +127,16 @@ def grid_zero_real(blob: dict, kwp: float, inverter_kw: float) -> dict | None:
         return None
 
 
-def max_batteries(blob: dict, kwp: float, unit_kwh: float, upto: int = 40) -> int | None:
-    """How many batteries of `unit_kwh` this array (kWp) can carry and still recharge them to 100 % on a normal day
-    (s6_objetivos.RECHARGE_FULL_PCT % of the days, zone's real years; the grid never charges a hybrid bank). None when it cannot be
-    worked out (no goals with fleet data, no zone history...)."""
+def recharge_ranges(blob: dict, panel_wp: float, unit_kwh: float, panel_counts: list[int], upto: int = 24) -> list[dict] | None:
+    """How many batteries of `unit_kwh` each array (a count of `panel_wp` panels) recharges to 100 % on a normal day
+    (s6_objetivos.RECHARGE_FULL_PCT % of the days, zone's real years; the grid never charges a hybrid bank), folded into ranges of
+    panel counts with the same answer: [{"from", "to" (None = and up), "max" (None = any amount, 0 = none)}]. None when it cannot be
+    worked out (goals without fleet data, no zone history...)."""
     try:
         from calculations import fleet_simulation as fs
 
         sp = s6_objetivos.sweet_spot(blob)
-        if sp is None or sp["system_type"] not in ("off_grid", "hybrid") or kwp <= 0 or unit_kwh <= 0:
+        if sp is None or sp["system_type"] not in ("off_grid", "hybrid") or panel_wp <= 0 or unit_kwh <= 0 or not panel_counts:
             return None
         if not s6_objetivos._uses_fleet(sp["system_type"], sp["goals"]):
             return None
@@ -147,8 +148,24 @@ def max_batteries(blob: dict, kwp: float, unit_kwh: float, upto: int = 40) -> in
         hybrid = sp["system_type"] == "hybrid"
         daily = float(sp["inputs"]["critical_daily_kwh"] if hybrid else sp["inputs"]["daily_kwh"])
         reserve = float(sp["goals"].get("reserve_soc_pct") or 30.0) if hybrid else None
-        best = fs.max_battery_for_recharge(ds, zone, daily, float(kwp), [n * unit_kwh for n in range(1, upto + 1)],
-                                           full_pct=s6_objetivos.RECHARGE_FULL_PCT, hybrid_reserve_pct=reserve)
-        return None if best is None else int(round(best / unit_kwh))
+        counts = sorted(set(int(n) for n in panel_counts if n > 0))
+        sizes = [n for n in (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24) if n <= upto]
+        best = fs.max_battery_table(ds, zone, daily, [n * panel_wp / 1000.0 for n in counts], [n * unit_kwh for n in sizes],
+                                    full_pct=s6_objetivos.RECHARGE_FULL_PCT, hybrid_reserve_pct=reserve)
+        if best is None:
+            return None
+        vals = [int(round(b / unit_kwh)) for b in best]
+        vals = [None if v >= upto else v for v in vals]
+        out = []
+        for n, v in zip(counts, vals):
+            if out and out[-1]["max"] == v:
+                out[-1]["to"] = n
+            else:
+                out.append({"from": n, "to": n, "max": v})
+        for a, b in zip(out, out[1:]):                  # contiguous ranges: an odd count in between belongs to the lower one
+            a["to"] = b["from"] - 1
+        out[0]["from"] = 1
+        out[-1]["to"] = None
+        return out
     except Exception:                                   # noqa: BLE001 — informational
         return None

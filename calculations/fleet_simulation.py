@@ -663,28 +663,34 @@ def evaluate_zone(ds: dict, zone: str, daily_kwh: float, kwp: float, battery_kwh
     return out
 
 
-def max_battery_for_recharge(ds: dict, zone: str, daily_kwh: float, kwp: float, batteries_kwh: list[float], *, full_pct: float,
-                             share_pct: float = 75.0, hybrid_reserve_pct: float | None = None) -> float | None:
-    """Of the candidate bank sizes (kWh), the largest that this array still recharges to 100 % on at least `full_pct` % of the days,
-    with the zone's real years (off-grid: the load pattern at the `share_pct` position of the fleet; hybrid, with
-    `hybrid_reserve_pct`: the typical pattern). 0 when not even the smallest does; None when the zone has no usable history."""
+def max_battery_table(ds: dict, zone: str, daily_kwh: float, kwps: list[float], batteries_kwh: list[float], *, full_pct: float,
+                      share_pct: float = 75.0, hybrid_reserve_pct: float | None = None) -> list[float] | None:
+    """For each array size (kWp), the largest of the candidate bank sizes (kWh) that it still recharges to 100 % on at least `full_pct` %
+    of the days, with the zone's real years (off-grid: the load pattern at the `share_pct` position of the fleet; hybrid, with
+    `hybrid_reserve_pct`: the typical pattern). 0 when not even the smallest does. Every pair runs in one replay. None when the zone
+    has no usable history."""
     k = ds.get("k")
     sc = _scenarios(ds, zone)
-    cands = sorted({round(float(b), 2) for b in batteries_kwh if b and b > 0})
-    if not k or not sc or sc.get("zone") != zone or daily_kwh <= 0 or kwp <= 0 or not cands:
+    cands = sorted({round(float(x), 2) for x in batteries_kwh if x and x > 0})
+    ks = [round(float(x), 3) for x in kwps]
+    if not k or not sc or sc.get("zone") != zone or daily_kwh <= 0 or not ks or not cands:
         return None
-    key = ("maxbatt", id(ds), zone, round(daily_kwh, 3), round(kwp, 2), tuple(cands), full_pct, share_pct, hybrid_reserve_pct)
+    key = ("maxbatt", id(ds), zone, round(daily_kwh, 3), tuple(ks), tuple(cands), full_pct, share_pct, hybrid_reserve_pct)
     if key in _CHEAPEST_CACHE:
         return _CHEAPEST_CACHE[key]
-    b = np.array(cands)
+    pk = np.repeat(np.array(ks, dtype=float), len(cands))
+    pb = np.tile(np.array(cands), len(ks))
     if hybrid_reserve_pct is not None:
         reserve = float(min(max(hybrid_reserve_pct, PHYSICAL_FLOOR_PCT), 60.0))
-        full = _run_hybrid(sc, k, daily_kwh, np.full(len(b), kwp), b, reserve)["full_days_pct"]
+        full = _run_hybrid(sc, k, daily_kwh, np.maximum(pk, 0.01), pb, reserve)["full_days_pct"]
     else:
-        r = _run(sc, k, daily_kwh, np.full(len(b), kwp), b, np.array([PHYSICAL_FLOOR_PCT]))
+        r = _run(sc, k, daily_kwh, np.maximum(pk, 0.01), pb, np.array([PHYSICAL_FLOOR_PCT]))
         full = np.percentile(r["full_days_pattern"][0], 100.0 - share_pct, axis=1, method="inverted_cdf")
-    ok = np.where(full >= full_pct - 0.5)[0]
-    out = float(b[ok[-1]]) if len(ok) else 0.0
+    full = np.asarray(full).reshape(len(ks), len(cands))
+    out = []
+    for row in full:
+        ok = np.where(row >= full_pct - 0.5)[0]
+        out.append(float(cands[ok[-1]]) if len(ok) else 0.0)
     if len(_CHEAPEST_CACHE) > 100:
         _CHEAPEST_CACHE.clear()
     _CHEAPEST_CACHE[key] = out

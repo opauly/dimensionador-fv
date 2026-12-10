@@ -1,0 +1,17 @@
+{# Opción 2 helper, loaded after the Equipos page (og_s6_equipment.recharge_context): batteries each panel count recharges to 100 %
+   on a normal day, with the zone's real weather. Styles live in _s6og_equipos.html. #}
+<div id="s6og-recarga">
+{% if recharge_ranges %}
+      {% set np_ = manual_panels %}
+      <div class="s6og-rech">
+        <b>🔋 Recarga diaria según los paneles</b> <span style="color:#6b7280;">— baterías que los paneles recargan al 100 % en un día normal (clima real)</span>
+        <table>
+        {% for r in recharge_ranges %}
+          {% set cur = np_ is not none and np_ >= r['from'] and (r['to'] is none or np_ <= r['to']) %}
+          <tr class="{{ 'cur' if cur else '' }}"><td>{% if r['to'] is none %}{{ r['from'] }} paneles o más{% elif r['from'] == r['to'] %}{{ r['from'] }} paneles{% else %}{{ r['from'] }}–{{ r['to'] }} paneles{% endif %}</td>
+            <td>{% if r['max'] is none %}cualquier cantidad{% elif r['max'] == 0 %}ninguna{% else %}hasta {{ r['max'] }}{% endif %}</td></tr>
+        {% endfor %}
+        </table>
+      </div>
+    {% endif %}
+</div>

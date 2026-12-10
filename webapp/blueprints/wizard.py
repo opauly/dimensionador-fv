@@ -1274,6 +1274,16 @@ def paso6og_manual_validar(vid):
     return _s6og_render(vid, blob)
 
 
+@bp.route(f"/<vid>/paso/{STEP_EQUIPOS}/og/recarga", methods=["GET"])
+def paso6og_recarga(vid):
+    """The "recarga diaria según los paneles" block of Opción 2, loaded after the page (the replay takes a few seconds)."""
+    guard = _guard(vid, STEP_EQUIPOS)
+    if guard:
+        return guard
+    blob = draft.load(vid)
+    return render_template("wizard/_s6og_recarga.html", **og_s6_equipment.recharge_context(blob))
+
+
 # ── Climate history freshness (small line + button in Objetivos) ─────────────
 
 
