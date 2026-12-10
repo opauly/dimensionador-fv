@@ -905,10 +905,15 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
     manual_ctx = None
     if m is not None:
         imp_limit_m = cc_imax_unit * m["charge_controller_qty"]
+        spi = m.get("strings_per_input") or 1
         manual_ctx = {
             "series": c["m_series"], "strings": c["m_strings"], "battery_count": c["m_battery_count"],
-            "design": m, "voc_ok": m["voc_total"] <= cc["vin_max"], "imp_ok": m["imp_total"] <= imp_limit_m,
+            "design": m, "voc_ok": m["voc_total"] <= cc["vin_max"],
+            "imp_ok": (m["input_imp"] <= m["input_imax"]) if m.get("input_imp") is not None else m["imp_total"] <= imp_limit_m,
             "imp_limit": imp_limit_m,
+            "layout": (f"{m['strings']} string(s) de {m['panels_per_string']} paneles en serie · "
+                       + ("un string por entrada MPPT, sin paralelos" if spi == 1 else f"hasta {spi} strings en paralelo por entrada MPPT")
+                       + f" (usa {m['inputs_used']} de {m['mppt_inputs']} entradas)") if m.get("mppt_inputs") else None,
             "can_select": bool(m.get("within_limits")),
             "proj": mp,
             "savings_pct": _savings(m["system_kw"], mp["daily_generation"], battery_kwh=mp["battery_kwh"]) if (mp and hybrid_savings_enabled) else None,
@@ -929,7 +934,7 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
         "Split-phase 120/240V (master/slave)" if split_phase["requires_split_phase"]
         else f"{consumption.get('voltage_v', 120):.0f}V"
     )
-    panel_arrangement = (chosen.get("layout_text") or f"{panels_per_string} en serie × {n_strings} en paralelo") if chosen else "—"
+    panel_arrangement = (chosen.get("layout_text") or f"{n_strings} string(s) de {panels_per_string} en serie") if chosen else "—"
 
     chosen_ctx = None
     if chosen:

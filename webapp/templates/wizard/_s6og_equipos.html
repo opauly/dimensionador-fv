@@ -382,7 +382,7 @@
            hx-include="#s6og-form" hx-post="{{ url_for('wizard.paso6og_manual_validar', vid=vid) }}"
            hx-trigger="change delay:400ms" hx-target="#s6og-equipos" hx-swap="outerHTML"
            hx-indicator="#s6og-calc-spin">
-    <label class="flabel" style="margin-top:8px;">Strings en paralelo (total)</label>
+    <label class="flabel" style="margin-top:8px;">Número de strings</label>
     <input class="finput" type="number" min="1" max="50" step="1" name="m_strings" value="{{ manual.strings }}"
            hx-include="#s6og-form" hx-post="{{ url_for('wizard.paso6og_manual_validar', vid=vid) }}"
            hx-trigger="change delay:400ms" hx-target="#s6og-equipos" hx-swap="outerHTML"
@@ -395,7 +395,7 @@
            hx-indicator="#s6og-calc-spin">
 
     {% if manual.design is none %}
-      <p class="wiz-error" style="margin-top:8px;">❌ Esta combinación excede {{ max_charge_controllers }} controladores en paralelo — reduce los strings.</p>
+      <p class="wiz-error" style="margin-top:8px;">❌ Esta combinación necesita más de {{ max_charge_controllers }} controladores — reduce los strings.</p>
     {% else %}
       <div class="s6og-chips">
         <span class="s6og-chip">🔢 <b>{{ manual.design.total_panels }}</b> paneles</span>
@@ -405,15 +405,22 @@
         <span class="s6og-chip">Voc <b>{{ manual.design.voc_total }} V</b></span>
         <span class="s6og-chip">Corriente <b>{{ manual.design.imp_total }} A</b></span>
       </div>
+      {% if manual.layout %}<p class="card-note-sm" style="margin:6px 0;">🔀 {{ manual.layout }}</p>{% endif %}
       <div class="s6og-param-row {{ 'ok' if manual.voc_ok else 'bad' }}">
         <span>{{ '✓' if manual.voc_ok else '✗' }}&nbsp;Voc total</span>
         <span>{{ manual.design.voc_total }} V</span>
         <span>≤ {{ '%.0f'|format(selected_cc.vin_max) }} V</span>
       </div>
       <div class="s6og-param-row {{ 'ok' if manual.imp_ok else 'bad' }}">
+        {% if manual.design.input_imp is defined %}
+        <span>{{ '✓' if manual.imp_ok else '✗' }}&nbsp;Corriente por entrada MPPT</span>
+        <span>{{ manual.design.input_imp }} A</span>
+        <span>≤ {{ '%.0f'|format(manual.design.input_imax) }} A</span>
+        {% else %}
         <span>{{ '✓' if manual.imp_ok else '✗' }}&nbsp;Corriente total</span>
         <span>{{ manual.design.imp_total }} A</span>
         <span>≤ {{ '%.0f'|format(manual.imp_limit) }} A{{ ' (%d×%.0fA)'|format(manual.design.charge_controller_qty, cc_imax_unit) if manual.design.charge_controller_qty > 1 else '' }}</span>
+        {% endif %}
       </div>
     {% endif %}
   </div>
@@ -434,7 +441,7 @@
         <div class="s6og-card {{ 'manual-sel' if using_manual else '' }}">
           <div class="s6og-card-title">Proyección · {{ manual.design.system_kw }} kW</div>
           ☀️ Generación: <b>{{ '%.2f'|format(manual.proj.daily_generation) }} kWh/día</b><br>
-          🔢 Paneles: <b>{{ manual.design.total_panels }}</b> ({{ manual.design.panels_per_string }} en serie × {{ manual.design.strings }} en paralelo)<br>
+          🔢 Paneles: <b>{{ manual.design.total_panels }}</b> ({{ manual.design.strings }} string(s) de {{ manual.design.panels_per_string }} en serie{% if (manual.design.strings_per_input or 1) > 1 %}, {{ manual.design.strings_per_input }} en paralelo por entrada{% endif %})<br>
           🔌 Inversores: <b>{{ base_inverter_qty }}</b> ({{ '{:,}'.format(base_inverter_power_w) }} W)<br>
           🔋 Baterías: <b>{{ manual.proj.battery_count }}</b> ({{ '%.1f'|format(manual.proj.battery_kwh) }} kWh)<br>
           {% if manual.proj.covers %}

@@ -299,27 +299,37 @@ def check_charge_controller_design_multi(
     from calculations.datasheet_limits import controller_trackers
 
     imp = float(panel["imp"])
-    imax_in = float(charge_controller["imax_in"]) * controller_trackers(charge_controller)   # all of a unit's trackers together
+    trackers = controller_trackers(charge_controller)
+    tracker_imax = float(charge_controller["imax_in"])          # one MPPT input (tracker)
     n_strings = max(1, n_strings)
-    if imax_in <= 0:
+    if tracker_imax <= 0 or imp <= 0:
         return None
-    total_imp = round(n_strings * imp, 2)
-    cc_qty = max(1, math.ceil(total_imp / imax_in))
+    # A string cannot be split: each input takes whole strings, as many in parallel as its current allows (at least one; a single
+    # string over the input's current is reported below). Strings are spread over every input of the controllers used.
+    per_tracker = max(1, int(tracker_imax / imp + 1e-9))
+    cc_qty = max(1, math.ceil(math.ceil(n_strings / per_tracker) / trackers))
     if cc_qty > max_cc:
         return None
+    inputs = cc_qty * trackers
+    strings_per_input = math.ceil(n_strings / inputs)
+    input_imp = round(strings_per_input * imp, 2)
 
     m = _cc_combo_metrics(panels_per_string, n_strings, panel, charge_controller)
     vin_max = float(charge_controller["vin_max"])
-    imp_limit = imax_in * cc_qty
     violations: list[str] = []
     if m["voc_total"] > vin_max:
         violations.append(f"Voc {m['voc_total']}V > Vin máx {vin_max:.0f}V del controlador")
-    if m["imp_total"] > imp_limit:
+    if input_imp > tracker_imax:
         violations.append(
-            f"Corriente {m['imp_total']}A > Imax {imp_limit:.0f}A "
-            f"({cc_qty}×{imax_in:.0f}A del controlador)"
+            f"Corriente {input_imp}A por entrada MPPT > Imax {tracker_imax:.0f}A "
+            f"({strings_per_input} string(s) en paralelo por entrada)"
         )
     m["charge_controller_qty"] = cc_qty
+    m["mppt_inputs"] = inputs
+    m["inputs_used"] = min(n_strings, inputs)
+    m["strings_per_input"] = strings_per_input
+    m["input_imp"] = input_imp
+    m["input_imax"] = tracker_imax
     m["within_limits"] = len(violations) == 0
     m["violations"] = violations
     m["notes"] = "; ".join(violations) if violations else "OK"
