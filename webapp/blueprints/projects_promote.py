@@ -370,6 +370,7 @@ def register_quotes(bp):
         under the project header. Empty when the project has only one quote or
         none, so single-quote projects look exactly as before."""
         from database.project_quotes_db import list_project_quotes, short_label
+        from database.projects_db import list_payments
 
         try:
             rows = list_project_quotes(prj)
@@ -377,8 +378,19 @@ def register_quotes(bp):
             return ""
         if len(rows) < 2:
             return ""
-        quotes = [{"number": (r.get("proposals") or {}).get("quote_number"),
-                   "label": short_label((r.get("proposals") or {}).get("project_label")) or "Cotización",
-                   "amount": float(r.get("contract_usd") or 0)} for r in rows]
-        return render_template("projects/_cotizaciones.html", quotes=quotes,
+        quotes = []
+        for r in rows:
+            pr = r.get("proposals") or {}
+            quotes.append({"number": pr.get("quote_number"),
+                           "label": short_label(pr.get("project_label")) or "Cotización",
+                           "amount": float(r.get("contract_usd") or 0),
+                           "url": url_for("proposals.index", q=pr.get("project_label") or None, abrir=r["proposal_id"])})
+        try:
+            cuotas = [{"n": p.get("payment_number"), "amount": float(p.get("amount_usd") or 0),
+                       "paid": bool(p.get("paid")), "date": p.get("paid_date"), "notes": p.get("notes")}
+                      for p in sorted(list_payments(prj), key=lambda p: int(p.get("payment_number") or 0))]
+        except Exception:
+            cuotas = []
+        return render_template("projects/_cotizaciones.html", quotes=quotes, cuotas=cuotas,
+                               pagos_url=url_for("projects.pagos", pid=prj),
                                total=sum(q["amount"] for q in quotes))

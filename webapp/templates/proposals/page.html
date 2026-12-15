@@ -48,6 +48,15 @@
 <div id="plist">
   {% include "proposals/_list.html" %}
 </div>
+<script>
+// ?abrir=<pid> (links from a project's quote list): open that quote's detail right away.
+window.addEventListener("load", function () {
+  const pid = new URLSearchParams(location.search).get("abrir");
+  if (!pid) return;
+  const row = document.querySelector('#plist tr.prow[hx-get*="/' + pid + '/"]');
+  if (row) { row.click(); row.scrollIntoView({block: "center"}); }
+});
+</script>
 
 <hr>
 {% include "proposals/_dev_pdf.html" %}

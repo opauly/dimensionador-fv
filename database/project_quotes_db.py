@@ -121,7 +121,10 @@ def combined_terms(items: list[tuple[dict, dict]], prefix: bool) -> dict:
             if not cost:
                 continue
             desc = f"{tag} – {r['description']}" if prefix and tag else r["description"]
-            budget.append({**r, "description": desc, "budgeted_usd": cost})
+            # "Accesorios" (Lynx, fusibles, cables de comunicación) are materials; the generic
+            # keyword map knows no "accesorio" and would drop them into Extras.
+            category = "materiales" if "accesorio" in (r["description"] or "").lower() else r["category"]
+            budget.append({**r, "description": desc, "budgeted_usd": cost, "category": category})
     return {"contract_usd": round(contract, 2), "contract_iva_usd": round(iva, 2),
             "quoted_usd": round(contract, 2), "budget_rows": budget, "per_quote": per_quote}
 
