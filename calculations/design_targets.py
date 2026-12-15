@@ -204,11 +204,29 @@ def hybrid_reduction_pct(
     system_kw: float, deliverable_per_kw: float, critical_daily_kwh: float, whole_home_avg_kwh_month: float,
     daytime_fraction: float,
 ) -> float:
-    """kWh the grid no longer supplies, as a % of whole-home consumption: generation left after the critical loads,
-    capped by daytime use — the daily split `estimate_hybrid_savings_pct()` uses, on energy instead of colones."""
-    gen_available_month = max(0.0, system_kw * deliverable_per_kw - critical_daily_kwh) * 30.4
-    self_consumed = min(gen_available_month, whole_home_avg_kwh_month * daytime_fraction)
-    return self_consumed / whole_home_avg_kwh_month * 100.0 if whole_home_avg_kwh_month > 0 else 0.0
+    """kWh the grid no longer supplies, as a % of whole-home consumption — the same daily split
+    `sizing_off_grid.estimate_hybrid_savings_pct()` uses, on energy instead of colones: the critical loads the array covers
+    (directly or through the battery) plus the surplus after them, capped by the NON-critical daytime use (fixed 2026-12-11:
+    before, the critical loads were netted out of the generation and never credited)."""
+    if whole_home_avg_kwh_month <= 0:
+        return 0.0
+    gen_day = system_kw * deliverable_per_kw
+    critical_month = min(critical_daily_kwh * 30.4, whole_home_avg_kwh_month)
+    critical_served = min(critical_daily_kwh, gen_day) * 30.4
+    surplus_month = max(0.0, gen_day - critical_daily_kwh) * 30.4
+    surplus_used = min(surplus_month, (whole_home_avg_kwh_month - critical_month) * daytime_fraction)
+    self_consumed = min(critical_served + surplus_used, whole_home_avg_kwh_month)
+    return self_consumed / whole_home_avg_kwh_month * 100.0
+
+
+def hybrid_reduction_ceiling_pct(critical_daily_kwh: float, whole_home_avg_kwh_month: float, daytime_fraction: float) -> float:
+    """Highest kWh reduction a non-exporting hybrid reaches however big the array: all of the critical loads (the battery carries
+    them through the night) plus the daytime share of the rest of the house. Without whole-home data: the Grid Zero ceiling."""
+    if whole_home_avg_kwh_month <= 0:
+        return grid_zero_ceiling_pct(daytime_fraction)
+    critical_month = min(critical_daily_kwh * 30.4, whole_home_avg_kwh_month)
+    reachable = critical_month + (whole_home_avg_kwh_month - critical_month) * daytime_fraction
+    return round(reachable / whole_home_avg_kwh_month * 100.0, 1)
 
 
 def hybrid_night_load(critical_daily_kwh: float, night_load_fraction: float | None) -> tuple[float, float]:
@@ -393,9 +411,9 @@ def hybrid_targets(
     """Hybrid sweet spot: PV kWp, battery kWh and islanded inverter kW — no equipment chosen.
 
     PV is the LARGER of two independent sizings: the tier's coverage factor, and — only when the user set a kWh
-    reduction goal — the array that makes the zero-export self-consumption model deliver that reduction on top of
-    serving the critical loads (the same daily split `estimate_hybrid_savings_pct()` uses, on energy instead of
-    colones). `pv_driven_by` says which one bound."""
+    reduction goal — the array that delivers that reduction of the WHOLE home's kWh, counting the critical loads it
+    serves plus the surplus on the rest of the house's daytime use (the same daily split `estimate_hybrid_savings_pct()`
+    uses, on energy instead of colones). `pv_driven_by` says which one bound."""
     ys = daily_yield_stats(monthly_kwh_kwp)
 
     if shiftable_daily_kwh is None:
@@ -413,14 +431,16 @@ def hybrid_targets(
 
     if whole_home_avg_kwh_month is None:
         whole_home_avg_kwh_month = whole_home_daily_kwh * 30.4
-    ceiling_pct = grid_zero_ceiling_pct(daytime_fraction)
+    ceiling_pct = hybrid_reduction_ceiling_pct(critical_daily_kwh, whole_home_avg_kwh_month, daytime_fraction)
     system_kw, pv_driven_by = coverage_kw, "coverage"
     if reduction_target_pct is not None and deliverable > 0:
-        offset_daily_kwh = min(reduction_target_pct, ceiling_pct) / 100.0 * whole_home_avg_kwh_month / 30.4
-        reduction_kw = (critical_daily_kwh + offset_daily_kwh) / deliverable
+        # Daily kWh the grid must stop supplying. The critical loads count first (the array covers them); only what is left
+        # above them needs surplus on the rest of the house's daytime use — same split as hybrid_reduction_pct().
+        goal_daily_kwh = min(reduction_target_pct, ceiling_pct) / 100.0 * whole_home_avg_kwh_month / 30.4
+        reduction_kw = max(critical_daily_kwh, goal_daily_kwh) / deliverable
         if reduction_kw > coverage_kw:
             system_kw, pv_driven_by = reduction_kw, "kwh_reduction"
-    # kWh reduction the final array delivers (generation left after the critical loads, capped by daytime use).
+    # kWh reduction the final array delivers (critical loads served + surplus on the rest of the house's daytime use).
     reduction_pct_at_size = hybrid_reduction_pct(
         system_kw, deliverable, critical_daily_kwh, whole_home_avg_kwh_month, daytime_fraction)
 

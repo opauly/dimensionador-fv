@@ -358,10 +358,16 @@ def _inputs(blob: dict, system_type: str, peak_basis: str | None = None) -> dict
                 "daily_kwh_max": consumption.get("daily_kwh_max"), "site_lat": site.get("lat"), "site_lon": site.get("lon")}
 
     # hybrid — same derivation the generator's own test page uses for the whole-home figures
-    critical_daily = float(consumption.get("daily_kwh_diversified", consumption.get("daily_kwh", 0.0)) or 0)
+    # Same whole-home reading as Equipos' bill-savings estimate (hy_s5_demand.site_consumption): a main-panel BILL is the whole
+    # house (backed-up loads included), a main-panel LOAD LIST is only the loads not on the backup panel. Before 2026-12-11 a bill
+    # was added on top of the critical loads, counting them twice.
+    from webapp.wizard_steps.hy_s5_demand import site_consumption
+
+    site_month = site_consumption(consumption)
+    critical_daily = site_month["critical"] / 30.4
     main_panel = consumption.get("main_panel") or {}
-    main_daily = float(main_panel.get("avg_kwh_month_diversified", main_panel.get("avg_kwh_month")) or 0.0) / 30.4
-    if main_panel.get("mode") == "loads" and (main_panel.get("profile") or {}).get("lines"):
+    main_daily = site_month["extra"] / 30.4
+    if site_month["source"] == "loads" and (main_panel.get("profile") or {}).get("lines"):
         main_peak = compute_demand_load(main_panel["profile"]["lines"])["total_demand_kw"]
     else:
         # no load list for the main panel: its peak is the average power times how far the real fleet's daily peaks sit above
@@ -421,8 +427,17 @@ def parse_form(system_type: str, form, base_goals: dict, base_assumptions: dict)
     return goals, assumptions
 
 
-def _status(system_type: str, goals: dict, assumptions: dict, daytime_fraction: float) -> dict:
-    """{"errors": [...], "needs_ack": bool, "ceiling_pct": float | None}."""
+def _hybrid_ceiling_pct(blob: dict | None) -> float:
+    """Highest kWh reduction this hybrid site can reach without exporting (critical loads + daytime share of the rest), from the
+    same whole-home reading Equipos uses (hy_s5_demand.site_consumption)."""
+    from webapp.wizard_steps.hy_s5_demand import site_consumption
+
+    site = site_consumption((blob or {}).get("consumption"))
+    return dt.hybrid_reduction_ceiling_pct(site["critical"] / 30.4, site["whole"], _hybrid_daytime())
+
+
+def _status(system_type: str, goals: dict, assumptions: dict, daytime_fraction: float, blob: dict | None = None) -> dict:
+    """{"errors": [...], "needs_ack": bool, "ceiling_pct": float | None}. `blob` gives Hybrid its site's own ceiling."""
     if system_type == "grid_zero":
         g = dt.GridZeroGoals(
             reduction_target_pct=goals.get("reduction_target_pct"),
@@ -466,7 +481,7 @@ def _status(system_type: str, goals: dict, assumptions: dict, daytime_fraction: 
     if system_type == "hybrid":
         r = goals.get("reduction_target_pct")
         lo, hi = dt.GOAL_RANGES["grid_zero"]["reduction_target_pct"]
-        ceiling = dt.grid_zero_ceiling_pct(_hybrid_daytime())
+        ceiling = _hybrid_ceiling_pct(blob)
         if r is not None:
             if not (lo <= r <= hi):
                 errors.append(f"reduction_target_pct: debe estar entre {lo:g} y {hi:g} (recibido {r:g})")
@@ -1232,7 +1247,7 @@ def build_context(blob: dict, vid: str | None = None) -> dict:
     fraction, day_note = _daytime_fraction(blob, system_type, vid)
     cur = _current(blob, system_type, fraction)
     goals, assumptions = cur["goals"], cur["assumptions"]
-    status = _status(system_type, goals, assumptions, fraction)
+    status = _status(system_type, goals, assumptions, fraction, blob)
     inputs = _inputs(blob, system_type, assumptions.get("peak_basis") or "calculated")
     block = _block(system_type, goals, assumptions, inputs, fraction) if not status["errors"] else None
 
@@ -1297,7 +1312,7 @@ def recalc(blob: dict, form, vid: str | None = None) -> dict:
         goals, assumptions = parse_form(system_type, form, cur["goals"], cur["assumptions"])
         preset_name = _match_preset(system_type, goals)
 
-    status = _status(system_type, goals, assumptions, fraction)
+    status = _status(system_type, goals, assumptions, fraction, blob)
     unchanged = bool(cur["stored"] and goals == cur["goals"] and assumptions == cur["assumptions"])
     ack_posted = bool(status["needs_ack"] and form.get("ack_unattainable") == "on")
     # Confirmation survives only an edit that changed nothing, and only while any above-ceiling goal is still
@@ -1313,7 +1328,7 @@ def save_step(blob: dict, form, vid: str | None = None) -> tuple[dict, list[str]
     objectives = recalc(blob, form, vid)
     system_type = objectives["system_type"]
     fraction, _ = _daytime_fraction(blob, system_type, vid)
-    status = _status(system_type, objectives["goals"], objectives["assumptions"], fraction)
+    status = _status(system_type, objectives["goals"], objectives["assumptions"], fraction, blob)
     errors = list(status["errors"])
     # A browser always submits every goal field (blank ones as ""), so a POST that lacks one is not the form —
     # recalc() would silently fall back to the pre-filled defaults and "confirm" goals nobody looked at.
@@ -1357,7 +1372,7 @@ def sweet_spot(blob: dict) -> dict | None:
     system_type = _system_type(blob)
     eff = effective_goals(blob)
     fraction = eff["daytime_fraction"]
-    if _status(system_type, eff["goals"], eff["assumptions"], fraction)["errors"]:
+    if _status(system_type, eff["goals"], eff["assumptions"], fraction, blob)["errors"]:
         return None
     inputs = _inputs(blob, system_type, eff["assumptions"].get("peak_basis") or "calculated")
     if inputs["missing"]:

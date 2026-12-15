@@ -201,19 +201,23 @@ def check_targets() -> int:
     hr = dict(critical_daily_kwh=8.0, critical_peak_kw=3.0, whole_home_daily_kwh=30.0, whole_home_peak_kw=9.0,
               monthly_kwh_kwp=MONTHLY_KWH_KWP, daytime_fraction=0.5)
     lean = replace_goal(hy_rec, pv_coverage=1.0)
+    leaner = replace_goal(hy_rec, pv_coverage=0.6)     # below the allowed range on purpose: lets a reduction goal bind on this fixture
     base = dt.hybrid_targets(lean, **hr)
     low = dt.hybrid_targets(lean, reduction_target_pct=10.0, **hr)
-    high = dt.hybrid_targets(lean, reduction_target_pct=45.0, **hr)
-    expect("hybrid: coverage-only sizing = (8 + 11) x 1.0 / (avg yield x 0.88) and reaches 36.7% on its own",
-           _approx(base["system_kw"], 19.0 / deliverable) and _approx(base["kwh_reduction_pct_at_size"], (19.0 - 8.0) * 30.4 / 912.0 * 100))
+    high = dt.hybrid_targets(leaner, reduction_target_pct=55.0, **hr)
+    # kWh reduction = critical loads served + surplus on the NON-critical daytime use (2026-12-11, same split as the bill estimate).
+    expect("hybrid: coverage-only sizing = (8 + 11) x 1.0 / (avg yield x 0.88) and reaches (8 + min(11, 22 x 0.5)) / 30 on its own",
+           _approx(base["system_kw"], 19.0 / deliverable) and _approx(base["kwh_reduction_pct_at_size"], (8.0 + 11.0) / 30.0 * 100))
     expect("hybrid: a small reduction goal (10%) leaves the coverage sizing in charge",
            low["pv_driven_by"] == "coverage" and _approx(low["system_kw"], base["system_kw"]))
-    expect("hybrid: a larger goal (45%) takes over: (8 + 0.45 x 30) kWh/day / (avg yield x 0.88), delivering exactly 45%",
-           high["pv_driven_by"] == "kwh_reduction" and _approx(high["system_kw"], (8.0 + 0.45 * 30.0) / deliverable)
-           and _approx(high["kwh_reduction_pct_at_size"], 45.0))
-    above = dt.hybrid_targets(lean, reduction_target_pct=90.0, **hr)
-    expect("hybrid: a goal above the daytime ceiling (50%) is sized at the ceiling, not beyond it",
-           _approx(above["system_kw"], (8.0 + 0.50 * 30.0) / deliverable) and _approx(above["kwh_reduction_pct_at_size"], 50.0))
+    expect("hybrid: a larger goal (55%) takes over: 0.55 x 30 kWh/day / (avg yield x 0.88), delivering exactly 55%",
+           high["pv_driven_by"] == "kwh_reduction" and _approx(high["system_kw"], 0.55 * 30.0 / deliverable)
+           and _approx(high["kwh_reduction_pct_at_size"], 55.0))
+    above = dt.hybrid_targets(leaner, reduction_target_pct=90.0, **hr)
+    expect("hybrid: the ceiling is all the critical loads + the daytime share of the rest: (8 + 22 x 0.5) / 30 = 63.3%",
+           _approx(above["kwh_reduction_ceiling_pct"], 63.3))
+    expect("hybrid: a goal above that ceiling is sized at the ceiling, not beyond it",
+           _approx(above["system_kw"], 19.0 / deliverable, tol=0.01) and _approx(above["kwh_reduction_pct_at_size"], 100 * 19.0 / 30.0, tol=0.05))
     hb = dt.hybrid_target_band(lean, reduction_target_pct=30.0, **hr)
     expect("hybrid band with a reduction goal stays ordered on PV",
            hb["piso"]["system_kw"] <= hb["optimo"]["system_kw"] <= hb["techo"]["system_kw"])
@@ -649,7 +653,8 @@ def check_objetivos() -> int:
         _, errs = ob.save_step(hy, hf(g_reduction_target_pct=80))
         expect("hybrid kWh goal above the ceiling needs the acknowledgement", any(e.startswith("ack") for e in errs))
         h_ack, errs = ob.save_step(hy, MultiDict({**hf(g_reduction_target_pct=80), "ack_unattainable": "on"}))
-        expect("…and confirms once acknowledged (ceiling recorded)", not errs and h_ack["confirmed"] and h_ack["ack_ceiling_pct"] == 45.0)
+        expect("…and confirms once acknowledged (ceiling recorded: this site's own critical + daytime share)",
+               not errs and h_ack["confirmed"] and h_ack["ack_ceiling_pct"] == ob._hybrid_ceiling_pct(hy) and 45.0 < h_ack["ack_ceiling_pct"] < 80.0)
 
         # grid zero
         gf = lambda **kw: MultiDict({**{f"g_{f['name']}": ("" if f["value"] is None else str(f["value"])) for f in ob.build_context(gz)["fields"]},
@@ -773,8 +778,10 @@ def check_goals() -> int:
            and float(cyc["achieved"].split()[0]) in (1.25, 1.3, 1.26, 1.27, 1.28, 1.29) or st(hrows, "cycling") == "ok", str([(r["key"], r["status"]) for r in hrows]))
     expect("hybrid pass-through current is checked against the whole-house peak (5750 W / 240 V = 24 A)",
            st(hrows, "passthrough") == "ok" and st(gc.check_hybrid(htier, hband, {**h_at, "passthrough_a_total": 10.0}, hy_in, hass, 30.0), "passthrough") == "bajo")
-    short_red = gc.check_hybrid(htier, hband, {**h_at, "system_kw": ho["system_kw"] * 0.4}, hy_in, hass, 30.0)
-    expect("hybrid kWh reduction falls short when the array is 40% of the sweet spot", st(short_red, "reduction") in ("bajo", "justo"))
+    # The critical loads now count toward the reduction (2026-12-11), so 40 % of this array still reaches 40 %; at 20 % it covers
+    # barely the critical loads' share and falls short of the 30 % goal.
+    short_red = gc.check_hybrid(htier, hband, {**h_at, "system_kw": ho["system_kw"] * 0.2}, hy_in, hass, 30.0)
+    expect("hybrid kWh reduction falls short when the array is 20% of the sweet spot", st(short_red, "reduction") in ("bajo", "justo"))
     fat = gc.check_hybrid(htier, hband, {**h_at, "system_kw": ho["system_kw"] * 3.0}, hy_in, hass, None)
     expect("hybrid over-sized array on a non-exporting site raises the surplus row; an exporting site does not",
            any(r["key"] == "surplus" for r in fat)
@@ -962,10 +969,31 @@ def check_hybrid_savings_all_critical() -> int:
     gen_day = 60.0
     old = estimate_hybrid_savings_pct(gen_day, month / 30.4, month, 0.45, tariff)
     new = estimate_hybrid_savings_pct(gen_day, month / 30.4, month, 0.45, tariff, all_critical=True, utilization_pct=80.0)
-    expect("legacy read-out (surplus after the critical load) is unchanged", abs(old["self_consumed_kwh_month"] - min(max(0, gen_day - month / 30.4) * 30.4, month * 0.45)) < 0.2)
+    expect("separate-panel read-out with every load critical: the critical loads served by solar count (2026-12-11)", abs(old["self_consumed_kwh_month"] - month) < 0.2)
     expect("all-critical with a simulated utilization: used = generation x utilization", abs(new["self_consumed_kwh_month"] - gen_day * 30.4 * 0.8) < 0.2)
     expect("flat tariff: the bill reduction equals the share of kWh the house covers", abs(new["savings_pct"] - new["self_consumed_kwh_month"] / month * 100) < 0.2)
-    expect("all-critical reports far more than the netted-out figure", new["savings_pct"] > old["savings_pct"] + 30)
+    # Separate main panel (Juan Diego Castro, 2026-12-11): 19.27 kWh/day critical, 1715 kWh/month whole house, 30.61 kWh/day PV.
+    sec = estimate_hybrid_savings_pct(30.61, 19.27, 1715.0, 0.45, tariff)
+    want = 19.27 * 30.4 + min((30.61 - 19.27) * 30.4, (1715.0 - 19.27 * 30.4) * 0.45)
+    expect("separate panel: critical served + surplus on the NON-critical daytime use", abs(sec["self_consumed_kwh_month"] - want) < 0.2)
+    expect("separate panel: the critical loads alone already beat the old surplus-only figure", sec["self_consumed_kwh_month"] > 19.27 * 30.4)
+    # One reading of the site's energy for Objetivos AND Equipos (hy_s5_demand.site_consumption, 2026-12-11).
+    from webapp.wizard_steps.hy_s5_demand import site_consumption
+    crit = {"daily_kwh": 19.27, "daily_kwh_diversified": 19.27}
+    sc_loads = site_consumption({**crit, "panel_scope": "secondary",
+                                 "main_panel": {"mode": "loads", "avg_kwh_month": 1302.6, "avg_kwh_month_diversified": 884.0}})
+    expect("main panel by load list: extra = its diversified total, whole = critical + extra",
+           abs(sc_loads["extra"] - 884.0) < 1e-6 and abs(sc_loads["whole"] - (19.27 * 30.4 + 884.0)) < 1e-6)
+    sc_bill = site_consumption({**crit, "panel_scope": "secondary", "main_panel": {"mode": "bill", "avg_kwh_month": 1000.0}})
+    expect("main panel by bill: the bill IS the whole house (critical loads inside it, not added on top)",
+           sc_bill["whole"] == 1000.0 and abs(sc_bill["extra"] - (1000.0 - 19.27 * 30.4)) < 1e-6)
+    sc_small = site_consumption({**crit, "panel_scope": "secondary", "main_panel": {"mode": "bill", "avg_kwh_month": 300.0}})
+    expect("a bill below the critical estimate never makes the house smaller than its critical loads",
+           abs(sc_small["whole"] - 19.27 * 30.4) < 1e-6 and sc_small["extra"] == 0.0)
+    sc_primary = site_consumption({**crit, "panel_scope": "primary", "main_panel": {"mode": "bill", "avg_kwh_month": 1000.0}})
+    expect("backup panel = whole site: a leftover main panel is ignored", abs(sc_primary["whole"] - 19.27 * 30.4) < 1e-6)
+    short = estimate_hybrid_savings_pct(10.0, 19.27, 1715.0, 0.45, tariff)
+    expect("separate panel, PV below the critical load: only what the array makes is credited", abs(short["self_consumed_kwh_month"] - 10.0 * 30.4) < 0.2)
     cap = estimate_hybrid_savings_pct(500.0, month / 30.4, month, 0.45, tariff, all_critical=True, utilization_pct=100.0)
     expect("never more than the house consumes", cap["self_consumed_kwh_month"] <= month + 1e-6 and cap["savings_pct"] <= 100.0)
     fb = estimate_hybrid_savings_pct(gen_day, month / 30.4, month, 0.45, tariff, all_critical=True)

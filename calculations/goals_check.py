@@ -210,7 +210,8 @@ def check_hybrid(tier, band: dict, facts: dict, inputs: dict, assumptions: dict,
                                            inputs["whole_home_daily_kwh"] * 30.4, daytime)
         rows.append(_row("reduction", "Reducción de kWh de la red", f"{_f(achieved, 0)}%", f"{_f(reduction_goal, 0)}%", "meta",
                          at_least_points_status(achieved, reduction_goal),
-                         f"Sobre el consumo de toda la casa; máximo alcanzable sin exportar {_f(dt.grid_zero_ceiling_pct(daytime), 0)}%."))
+                         f"Sobre el consumo de toda la casa; máximo alcanzable sin exportar "
+                         f"{_f(dt.hybrid_reduction_ceiling_pct(inputs['critical_daily_kwh'], inputs['whole_home_daily_kwh'] * 30.4, daytime), 0)}%."))
 
     coverage = facts["system_kw"] * deliverable / (inputs["critical_daily_kwh"] + shiftable) if (inputs["critical_daily_kwh"] + shiftable) > 0 else None
     if not assumptions.get("site_exports_to_grid") and coverage is not None and coverage > dt.NON_EXPORTING_COVERAGE_CEILING:

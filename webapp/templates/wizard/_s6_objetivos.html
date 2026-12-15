@@ -149,9 +149,16 @@
 
 {% if needs_ack %}
   <div class="obj-warn">
+    {% if system_type == 'hybrid' %}
+    La meta de reducción de kWh supera lo alcanzable sin exportar a la red: {{ '%.0f'|format(ceiling_pct) }}% (todas las cargas críticas más
+    el consumo diurno del resto de la casa).
+    <label style="display:block;margin-top:6px;font-size:13px;"><input type="checkbox" name="ack_unattainable" {{ 'checked' if ack_checked else '' }}>
+      Entiendo que no se alcanza sin exportar, y quiero usarla de todos modos.</label>
+    {% else %}
     La meta de reducción de kWh ({{ '%.0f'|format(ceiling_pct) }}% es lo alcanzable sin baterías) supera lo que el consumo diurno puede absorber.
     <label style="display:block;margin-top:6px;font-size:13px;"><input type="checkbox" name="ack_unattainable" {{ 'checked' if ack_checked else '' }}>
       Entiendo que requiere baterías o excede el consumo diurno, y quiero usarla de todos modos.</label>
+    {% endif %}
   </div>
 {% endif %}
 

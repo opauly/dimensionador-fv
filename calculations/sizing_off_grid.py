@@ -778,6 +778,13 @@ def estimate_hybrid_savings_pct(
     counted twice: once as a whole-home daytime offset, again as the
     battery charge that avoided a critical-load nighttime grid draw.
 
+    Separate main panel (all_critical=False): the critical loads are part of
+    the whole-home bill, so the solar + battery energy that serves them IS a
+    bill reduction and is counted (fix 2026-12-11 — before, it was netted out
+    of the generation and then never credited, so Juan Diego Castro's quote
+    showed ~14 %). The surplus after the critical loads offsets only the
+    NON-critical daytime use (critical daytime use is already in the first part).
+
     Args:
         daily_generation_kwh: the scenario's own daily array generation
             (already derated — e.g. a reliability scenario's own daily
@@ -787,8 +794,9 @@ def estimate_hybrid_savings_pct(
             generation already "spoken for" by the backup design.
         whole_home_avg_kwh_month: the site's total monthly consumption —
             either the critical-load profile's own daily_kwh × 30.4 (panel
-            scope "primary": critical loads ARE the whole site) or the
-            main panel's own avg_kwh_month (panel scope "secondary").
+            scope "primary": critical loads ARE the whole site) or, with a
+            separate main panel, hy_s5_demand.site_consumption()["whole"]
+            (a bill is the whole home; a load list is added to the critical loads).
         daytime_fraction: same AI-estimated fraction Grid Zero uses — share
             of whole-home consumption that happens during solar hours.
         tariff_info: dict shape calculations/tariff_calculator.py:
@@ -827,11 +835,13 @@ def estimate_hybrid_savings_pct(
         self_consumed_kwh_month = min(used_month, whole_home_avg_kwh_month)
         gen_available_kwh_day = max(0.0, daily_generation_kwh - self_consumed_kwh_month / 30.4)
     else:
+        critical_served_kwh_month = min(critical_daily_kwh, daily_generation_kwh) * 30.4
         gen_available_kwh_day = max(0.0, daily_generation_kwh - critical_daily_kwh)
         gen_available_kwh_month = gen_available_kwh_day * 30.4
 
-        daytime_kwh_month = whole_home_avg_kwh_month * daytime_fraction
-        self_consumed_kwh_month = min(gen_available_kwh_month, daytime_kwh_month)
+        non_critical_kwh_month = max(0.0, whole_home_avg_kwh_month - critical_daily_kwh * 30.4)
+        surplus_used_kwh_month = min(gen_available_kwh_month, non_critical_kwh_month * daytime_fraction)
+        self_consumed_kwh_month = min(critical_served_kwh_month + surplus_used_kwh_month, whole_home_avg_kwh_month)
     grid_kwh_month = max(0.0, whole_home_avg_kwh_month - self_consumed_kwh_month)
 
     old_bill = estimate_bill_crc(whole_home_avg_kwh_month, tariff_info)

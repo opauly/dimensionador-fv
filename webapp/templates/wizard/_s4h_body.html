@@ -36,9 +36,10 @@
   {% if show_main_panel %}
   <div class="card" style="border:1px solid var(--border);border-radius:10px;padding:16px;margin-top:10px;">
     <p class="card-note-sm">
-      <b>Consumo del tablero principal</b> — independiente de las cargas críticas de arriba. El
-      excedente solar (después de cubrir las cargas críticas y recargar la batería) se acopla en
-      AC hacia este tablero; esto estima cuánto de esa energía realmente reduce la factura.
+      <b>Consumo del resto de la casa.</b> Con el <b>recibo</b>: el consumo total de la casa según el medidor
+      (ya incluye las cargas críticas de arriba). Con la <b>lista de cargas</b>: solo las cargas que NO están en
+      el tablero de respaldo (no repitas las críticas). El excedente solar, después de cubrir las cargas críticas
+      y recargar la batería, se acopla en AC hacia este tablero y reduce la factura.
     </p>
 
     <label class="flabel">¿Cómo quieres ingresar el consumo del tablero principal?</label>
@@ -55,7 +56,7 @@
 
     {% if mp_mode == 'loads' %}
       <h5 style="font-size:13px;margin:10px 0 4px;">Cargas del tablero principal</h5>
-      <p class="card-note-sm">Mismo método que las cargas críticas de arriba, pero para un tablero distinto — útil cuando el sitio aún no tiene factura (p. ej. una casa no construida, solo con planos eléctricos).</p>
+      <p class="card-note-sm">Solo las cargas que no están en el tablero de respaldo — las críticas de arriba ya se suman. Mismo método que las cargas críticas; útil cuando el sitio aún no tiene factura (p. ej. una casa no construida, solo con planos eléctricos).</p>
       {% include "wizard/_s4h_mp_cargas.html" %}
     {% else %}
       {% include "wizard/_s4h_mp_bill.html" %}

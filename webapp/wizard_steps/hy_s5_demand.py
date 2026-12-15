@@ -52,6 +52,31 @@ MP_SCRATCH_KEY = "mp"
 # ── main-panel profile shim (see module docstring's "GENUINE KEY FINDING") ─
 
 
+def site_consumption(consumption: dict | None) -> dict:
+    """THE one reading of a hybrid site's monthly energy (kWh/month, diversified), shared by Objetivos and Equipos so the
+    sizing and the bill-savings estimate never disagree (Oscar, 2026-12-11: "el wizard debe ser consistente en todo sentido").
+
+    - critical: the backed-up loads (Step 5's diversified daily total x 30.4).
+    - extra: everything else in the house.
+    - whole: critical + extra — what the meter (and the bill) sees.
+
+    Main panel by load list: the list holds ONLY the loads that are not on the backup panel (Step 4 says so), so it is extra.
+    Main panel by bill: a meter bill already covers the whole house, backed-up loads included, so it is whole (never below the
+    critical estimate) and extra is what is left after the critical loads. No main panel: the critical loads are the site."""
+    consumption = consumption or {}
+    critical = float(consumption.get("daily_kwh_diversified", consumption.get("daily_kwh", 0.0)) or 0.0) * 30.4
+    main_panel = consumption.get("main_panel") or {}
+    # Step 4's Siguiente clears main_panel whenever the scope is "primary" or the site is off the grid; a blob with a main panel but no
+    # scope (written before panel_scope existed) is read as having that separate panel.
+    if not main_panel or consumption.get("panel_scope", "secondary") != "secondary":
+        return {"critical": critical, "extra": 0.0, "whole": critical, "source": "critical_only"}
+    if main_panel.get("mode") == "loads":
+        extra = float(main_panel.get("avg_kwh_month_diversified", main_panel.get("avg_kwh_month")) or 0.0)
+        return {"critical": critical, "extra": extra, "whole": critical + extra, "source": "loads"}
+    whole = max(float(main_panel.get("avg_kwh_month") or 0.0), critical)
+    return {"critical": critical, "extra": whole - critical, "whole": whole, "source": "bill"}
+
+
 def mp_blob(blob: dict) -> dict:
     consumption = blob.get("consumption") or {}
     main_panel = consumption.get("main_panel") or {}

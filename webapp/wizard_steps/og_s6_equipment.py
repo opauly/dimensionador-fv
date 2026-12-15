@@ -499,11 +499,11 @@ def _compute(blob: dict, vid: str | None = None) -> dict:
     hybrid_savings_enabled = bool(consumption.get("grid_connected")) and bool(utility)
     whole_home_avg_kwh_month = 0.0
     if hybrid_savings_enabled:
-        main_panel = consumption.get("main_panel")
-        if consumption.get("panel_scope") == "secondary" and main_panel:
-            whole_home_avg_kwh_month = float(main_panel.get("avg_kwh_month") or 0)
-        else:
-            whole_home_avg_kwh_month = daily_kwh * 30.4
+        # Same whole-home reading as Objetivos (hy_s5_demand.site_consumption). Before 2026-12-11 this took the main panel's
+        # list alone, undiversified, as the whole home (Juan Diego Castro: 2,497 kWh/month instead of ~1,470).
+        from webapp.wizard_steps.hy_s5_demand import site_consumption
+
+        whole_home_avg_kwh_month = site_consumption(consumption)["whole"]
         hybrid_savings_enabled = whole_home_avg_kwh_month > 0
 
     if hybrid_savings_enabled:
