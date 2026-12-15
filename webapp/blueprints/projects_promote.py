@@ -100,11 +100,43 @@ def _schedule_display(pending: list[dict]) -> list[dict]:
     return display
 
 
+def _selection(pid: str, vid: str, inc: list[str], dest: str, title: str | None) -> dict:
+    """Which quotes go into the project and where (2026-12-14, migración 076):
+    other WON quotes of the same client can be included, and the result can be
+    a new project or be added to one of the client's open projects."""
+    from database.project_quotes_db import client_projects, group_title, linkable_quotes, won_version_id
+    from database.proposals_db import get_proposal, get_version
+
+    proposal = get_proposal(pid)
+    others = linkable_quotes(proposal)
+    inc = [x for x in inc if x in {o["id"] for o in others}]
+    projects = client_projects(proposal)
+    if dest != "new" and dest not in {p["id"] for p in projects}:
+        dest = "new"
+    items = [(proposal, get_version(vid))]
+    for o in others:
+        if o["id"] in inc:
+            items.append((o, get_version(won_version_id(o))))
+    if title is None:
+        title = group_title([p.get("project_label") for p, _ in items])
+    return {
+        "proposal": proposal, "items": items, "inc": inc, "dest": dest, "title": title or "",
+        "others": [{**o, "checked": o["id"] in inc} for o in others],
+        "projects": projects,
+    }
+
+
+def _seed(sel: dict) -> dict:
+    from database.project_quotes_db import combined_terms
+
+    return combined_terms(sel["items"], prefix=len(sel["items"]) > 1 or sel["dest"] != "new")
+
+
 def render_panel(
     pid: str, vid: str, *,
     contract_usd, contract_iva_usd, budget_rows: list[dict], preset: str,
     schedule_rows: list[dict], error: str | None = None,
-    quoted_usd=None, reason: str | None = None,
+    quoted_usd=None, reason: str | None = None, sel: dict | None = None,
 ) -> str:
     """Renders `projects/_promote.html` — the one place this form's state
     becomes HTML, shared by all three routes below (plan §1.3's discipline,
@@ -183,6 +215,7 @@ def render_panel(
         schedule_preview=schedule_preview,
         recon_caption=recon_caption,
         error=error,
+        sel=sel or {},
     )
 
 
@@ -195,30 +228,27 @@ def register(bp):
         if request.args.get("cancel"):
             return ""
 
-        from database.projects_db import derive_budget_rows, derive_contract_terms
-        from database.proposals_db import get_version
-
         try:
-            version = get_version(vid)
+            sel = _selection(pid, vid, request.args.getlist("inc"), request.args.get("dest") or "new",
+                             request.args.get("title"))
         except Exception as exc:
             return render_template("admin/_error.html", message=f"Error cargando versión: {exc}")
-        if not version:
+        if not sel["items"][0][1]:
             return render_template("admin/_error.html", message="Versión no encontrada.")
 
-        derived = derive_contract_terms(version)
-        seeded = derive_budget_rows(version)
+        seed = _seed(sel)
         budget_rows = [
             {
                 "description": r["description"], "category": r["category"],
                 "budgeted_str": f"{r['budgeted_usd']:.2f}",
             }
-            for r in seeded
+            for r in seed["budget_rows"]
         ]
         return render_panel(
             pid, vid,
-            contract_usd=derived["contract_usd"], contract_iva_usd=derived["contract_iva_usd"],
+            contract_usd=seed["contract_usd"], contract_iva_usd=seed["contract_iva_usd"],
             budget_rows=budget_rows, preset="70/30", schedule_rows=[],
-            quoted_usd=derived["contract_usd"], reason="",
+            quoted_usd=seed["quoted_usd"], reason="", sel=sel,
         )
 
     @bp.route("/promover/<pid>/<vid>/tabla", methods=["POST"])
@@ -243,12 +273,13 @@ def register(bp):
         if form.get("accion") == "fila_calendario":
             pending_schedule.append({"payment_number": str(len(pending_schedule) + 1), "amount_usd": None})
 
+        sel = _selection(pid, vid, form.getlist("inc"), form.get("dest") or "new", form.get("title"))
         return render_panel(
             pid, vid,
             contract_usd=form.get("contract_usd"), contract_iva_usd=form.get("contract_iva_usd"),
             budget_rows=_budget_display(pending_budget), preset=preset,
             schedule_rows=_schedule_display(pending_schedule) if preset == "Personalizado" else [],
-            quoted_usd=form.get("quoted_usd"), reason=form.get("price_adjustment_reason"),
+            quoted_usd=form.get("quoted_usd"), reason=form.get("price_adjustment_reason"), sel=sel,
         )
 
     @bp.route("/promover/<pid>/<vid>", methods=["POST"])
@@ -261,7 +292,7 @@ def register(bp):
         or any other exception re-renders this same fragment with the
         message inline, never a 500."""
         from config import EXPENSE_CATEGORIES
-        from database.projects_db import payment_schedule_for_preset, promote_to_project
+        from database.projects_db import payment_schedule_for_preset
 
         form = request.form
         contract_usd = _parse_money(form.get("contract_usd"))
@@ -302,14 +333,21 @@ def register(bp):
             # named-preset split the preview already showed, never a new one.
             payment_schedule = payment_schedule_for_preset(round(contract_usd, 2), preset)
 
+        sel = None
         try:
-            project = promote_to_project(
-                pid, vid, contract_usd,
-                contract_iva_usd=contract_iva_usd,
-                budget_rows=budget_rows,
-                payment_schedule=payment_schedule,
-                price_adjustment_reason=form.get("price_adjustment_reason"),
-            )
+            from database.project_quotes_db import add_to_project, promote_group
+
+            sel = _selection(pid, vid, form.getlist("inc"), form.get("dest") or "new", form.get("title"))
+            per_quote = _seed(sel)["per_quote"]
+            if sel["dest"] == "new":
+                project = promote_group(
+                    per_quote, contract_usd, contract_iva_usd, budget_rows, payment_schedule,
+                    price_adjustment_reason=form.get("price_adjustment_reason"),
+                    title=sel["title"] if len(per_quote) > 1 else (sel["title"] or None),
+                )
+            else:
+                project = add_to_project(sel["dest"], per_quote, contract_usd, contract_iva_usd,
+                                         budget_rows, payment_schedule)
         except Exception as exc:
             return render_panel(
                 pid, vid,
@@ -317,7 +355,30 @@ def register(bp):
                 budget_rows=_budget_display(pending_budget), preset=preset,
                 schedule_rows=_schedule_display(pending_schedule) if preset == "Personalizado" else [],
                 error=f"Error: {exc}",
-                quoted_usd=form.get("quoted_usd"), reason=form.get("price_adjustment_reason"),
+                quoted_usd=form.get("quoted_usd"), reason=form.get("price_adjustment_reason"), sel=sel,
             )
 
         return redirect(url_for("projects.detalle", pid=project["id"]), code=303)
+
+    register_quotes(bp)
+
+
+def register_quotes(bp):
+    @bp.route("/<prj>/cotizaciones")
+    def cotizaciones(prj):
+        """The quotes this project is made of (migración 076) — loaded lazily
+        under the project header. Empty when the project has only one quote or
+        none, so single-quote projects look exactly as before."""
+        from database.project_quotes_db import list_project_quotes, short_label
+
+        try:
+            rows = list_project_quotes(prj)
+        except Exception:
+            return ""
+        if len(rows) < 2:
+            return ""
+        quotes = [{"number": (r.get("proposals") or {}).get("quote_number"),
+                   "label": short_label((r.get("proposals") or {}).get("project_label")) or "Cotización",
+                   "amount": float(r.get("contract_usd") or 0)} for r in rows]
+        return render_template("projects/_cotizaciones.html", quotes=quotes,
+                               total=sum(q["amount"] for q in quotes))

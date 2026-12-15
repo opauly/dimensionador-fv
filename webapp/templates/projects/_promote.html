@@ -49,6 +49,11 @@
 .promo-actions { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
 .promo-cancel { background: none; border: none; color: var(--muted-2); font-weight: 600; cursor: pointer; padding: 0; font-family: var(--font); font-size: 13px; }
 .promo-error { color: #B84345; font-size: 13px; margin: 0 0 8px; }
+.promo-sel { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; background: #fff; }
+.promo-sel h4 { margin: 0 0 6px; font-size: 0.72rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.promo-sel label { display: flex; gap: 6px; align-items: center; font-size: 0.85rem; margin: 3px 0; cursor: pointer; }
+.promo-sel .muted { color: var(--muted-2); font-size: 0.8rem; }
+.promo-sel-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
 </style>
 
 <p class="promo-title">Mover a Proyecto</p>
@@ -56,21 +61,57 @@
 {% if error %}<p class="promo-error">{{ error }}</p>{% endif %}
 
 <form id="promote-form-{{ pid }}" method="post" action="{{ url_for('projects.promote_confirmar', pid=pid, vid=vid) }}">
+
+  {# Qué cotizaciones van al proyecto y a dónde (migración 076). Cambiar algo aquí vuelve a calcular
+     contrato y presupuesto desde las cotizaciones (se pierden las ediciones de abajo). #}
+  <div class="promo-sel" id="promote-sel-{{ pid }}"
+       hx-get="{{ url_for('projects.promover_form', pid=pid, vid=vid) }}"
+       hx-trigger="change from:#promote-sel-{{ pid }} input[type=checkbox], change from:#promote-sel-{{ pid }} select"
+       hx-include="#promote-sel-{{ pid }} input, #promote-sel-{{ pid }} select"
+       hx-target="#promote-{{ pid }}" hx-swap="innerHTML">
+    <h4>Cotizaciones incluidas</h4>
+    {% set p0 = sel.proposal %}
+    <label><input type="checkbox" checked disabled>
+      {{ ('%03d' % p0.quote_number) ~ ' · ' if p0.quote_number }}{{ p0.project_label or 'Esta cotización' }}</label>
+    {% for o in sel.others %}
+      <label><input type="checkbox" name="inc" value="{{ o.id }}" {{ 'checked' if o.checked }}>
+        {{ ('%03d' % o.quote_number) ~ ' · ' if o.quote_number }}{{ o.project_label or 'Sin proyecto' }}</label>
+    {% endfor %}
+    {% if not sel.others %}<p class="muted" style="margin:2px 0 0;">No hay otras cotizaciones ganadas de este cliente sin proyecto.</p>{% endif %}
+    <div class="promo-sel-row">
+      <div>
+        <label class="promo-label" style="display:block;">Destino</label>
+        <select name="dest" class="promo-input">
+          <option value="new" {{ 'selected' if sel.dest == 'new' }}>Proyecto nuevo</option>
+          {% for pr in sel.projects %}
+            <option value="{{ pr.id }}" {{ 'selected' if sel.dest == pr.id }}>Agregar a: {{ pr.title or pr.client_name }} (contrato ${{ '{:,.0f}'.format(pr.contract_usd or 0) }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% if sel.dest == 'new' %}
+      <div>
+        <label class="promo-label" style="display:block;">Nombre del proyecto</label>
+        <input type="text" name="title" class="promo-input" value="{{ sel.title }}" maxlength="80" placeholder="Ej.: Yarka">
+      </div>
+      {% else %}<input type="hidden" name="title" value="{{ sel.title }}">{% endif %}
+    </div>
+    {% if sel.dest != 'new' %}<p class="muted" style="margin:8px 0 0;">El monto de abajo se <b>suma</b> al contrato del proyecto; sus renglones de presupuesto y sus pagos se agregan a los que ya tiene.</p>{% endif %}
+  </div>
   <div id="promote-live-{{ pid }}"
        hx-post="{{ url_for('projects.promover_tabla', pid=pid, vid=vid) }}"
        hx-trigger="change delay:400ms"
-       hx-include="#promote-live-{{ pid }} input, #promote-live-{{ pid }} select"
+       hx-include="#promote-live-{{ pid }} input, #promote-live-{{ pid }} select, #promote-sel-{{ pid }} input, #promote-sel-{{ pid }} select"
        hx-target="#promote-{{ pid }}" hx-swap="innerHTML">
 
     <div class="promo-grid2">
       <div>
-        <label class="promo-label">Precio final acordado / monto del contrato (USD)</label>
-        <input type="number" class="promo-input" name="contract_usd" value="{{ contract_usd }}" min="0" step="10"
+        <label class="promo-label">{{ 'Monto que se suma al contrato (USD)' if sel.dest and sel.dest != 'new' else 'Precio final acordado / monto del contrato (USD)' }}</label>
+        <input type="number" class="promo-input" name="contract_usd" value="{{ contract_usd }}" min="0" step="0.01"
                title="El total cotizado — ya incluye el IVA de cada renglón que corresponde (equipos exentos, mano de obra/materiales/servicios al 13%, etc.). El desglose por renglón se factura en la pestaña Facturación del proyecto.">
       </div>
       <div>
         <label class="promo-label">IVA incluido en el contrato (USD)</label>
-        <input type="number" class="promo-input" name="contract_iva_usd" value="{{ contract_iva_usd }}" min="0" step="10"
+        <input type="number" class="promo-input" name="contract_iva_usd" value="{{ contract_iva_usd }}" min="0" step="0.01"
                title="Monto de IVA ya incluido en el total de arriba (tomado de los renglones de la cotización con IVA — equipos suelen ser exentos, mano de obra/materiales/servicios suelen llevar 13%). Se usa para calcular la utilidad neta sin IVA en el Presupuesto del proyecto — no cambia el monto del contrato ni el esquema de pagos.">
       </div>
     </div>
@@ -110,7 +151,7 @@
     <button type="button" class="promo-btn-outline"
             hx-post="{{ url_for('projects.promover_tabla', pid=pid, vid=vid) }}"
             hx-vals='{"accion": "fila_presupuesto"}'
-            hx-include="#promote-live-{{ pid }} input, #promote-live-{{ pid }} select"
+            hx-include="#promote-live-{{ pid }} input, #promote-live-{{ pid }} select, #promote-sel-{{ pid }} input, #promote-sel-{{ pid }} select"
             hx-target="#promote-{{ pid }}" hx-swap="innerHTML">+ Fila</button>
 
     <p class="promo-recon">{{ recon_caption }}</p>
@@ -141,7 +182,7 @@
       <button type="button" class="promo-btn-outline"
               hx-post="{{ url_for('projects.promover_tabla', pid=pid, vid=vid) }}"
               hx-vals='{"accion": "fila_calendario"}'
-              hx-include="#promote-live-{{ pid }} input, #promote-live-{{ pid }} select"
+              hx-include="#promote-live-{{ pid }} input, #promote-live-{{ pid }} select, #promote-sel-{{ pid }} input, #promote-sel-{{ pid }} select"
               hx-target="#promote-{{ pid }}" hx-swap="innerHTML">+ Fila</button>
     {% else %}
       <p class="promo-schedule-preview">{{ schedule_preview }}</p>

@@ -301,9 +301,10 @@ def _detail_ctx(proposal: dict, versions: list[dict], versions_error: str | None
     project_error = None
     if status == "won":
         try:
-            from database.projects_db import get_project_by_proposal
+            # A quote may also have been ADDED to a project (migración 076), not only created it.
+            from database.project_quotes_db import project_for_proposal
 
-            project = get_project_by_proposal(pid)
+            project = project_for_proposal(pid)
         except Exception as exc:
             project_error = str(exc)
 

@@ -1,0 +1,15 @@
+{# Cotizaciones que forman el proyecto (migración 076). Solo se muestra con 2 o más. #}
+<div class="pq-wrap">
+  <span class="pq-title">{{ quotes|length }} cotizaciones</span>
+  {% for q in quotes %}
+    <span class="pq-chip">{{ ('%03d' % q.number) ~ ' · ' if q.number }}{{ q.label }} <b>${{ '{:,.0f}'.format(q.amount) }}</b></span>
+  {% endfor %}
+  <span class="pq-total">Total cotizado ${{ '{:,.2f}'.format(total) }}</span>
+</div>
+<style>
+.pq-wrap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 10px; font-size: 12.5px; }
+.pq-title { font-size: 0.7rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-right: 4px; }
+.pq-chip { border: 1px solid var(--border); border-radius: 20px; padding: 3px 10px; background: #fff; color: var(--muted-2); }
+.pq-chip b { color: var(--navy); font-weight: 600; margin-left: 4px; }
+.pq-total { margin-left: auto; color: var(--muted-2); font-weight: 600; }
+</style>

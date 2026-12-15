@@ -21,6 +21,7 @@
   <div class="card"><p class="dtable-empty">Proyecto no encontrado.</p></div>
 {% else %}
   {% include "projects/_header.html" %}
+  <div hx-get="{{ url_for('projects.cotizaciones', prj=project.id) }}" hx-trigger="load" hx-swap="outerHTML"></div>
 
   <div class="tabs">
     {% for tab in tabs %}
