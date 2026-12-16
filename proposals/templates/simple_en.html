@@ -53,7 +53,7 @@
   </thead>
   <tbody>
     {% for item in cost_items %}
-    <tr{% if item.card_fee %} class="card-fee"{% endif %}>
+    <tr>
       <td class="td-item">{{ item.item }}</td>
       <td>{{ item.qty }}</td>
       <td class="td-specs">{{ item.specs }}</td>
@@ -61,13 +61,23 @@
     </tr>
     {% endfor %}
     <tr class="cost-subtotal">
-      <td class="td-item">Subtotal (before VAT)</td><td></td><td></td>
+      <td class="td-item">{{ 'Subtotal (before VAT)' if show_iva else 'Subtotal' }}</td><td></td><td></td>
       <td class="td-total">{{ subtotal_usd }}</td>
     </tr>
+    {% if show_iva %}
     <tr class="cost-subtotal">
       <td class="td-item">VAT</td><td></td><td></td>
       <td class="td-total">{{ iva_usd }}</td>
     </tr>
+    {% endif %}
+    {% if card_row %}
+    <tr class="card-fee">
+      <td class="td-item">{{ card_row.item }}</td>
+      <td></td>
+      <td class="td-specs">{{ card_row.specs }}</td>
+      <td class="td-total">{{ card_row.total }}</td>
+    </tr>
+    {% endif %}
     <tr class="cost-total">
       <td class="td-item"><strong>Total</strong></td><td></td><td></td>
       <td class="td-total"><strong>{{ total_usd }}</strong></td>

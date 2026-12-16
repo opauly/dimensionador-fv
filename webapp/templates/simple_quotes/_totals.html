@@ -1,9 +1,10 @@
 {% if card_line %}
-  <div class="sq-fee-line"><b>{{ card_line.item }}: ${{ '{:,.2f}'.format(card_line.total) }}</b> + IVA — {{ card_line.specs }}.</div>
+  {% set fee_iva = (card_line.total * 0.13)|round(2) %}
+  <div class="sq-fee-line"><b>{{ card_line.item }}: ${{ '{:,.2f}'.format(card_line.total + fee_iva) }} (IVA incluido)</b> — {{ card_line.specs }}.</div>
 {% endif %}
 <div class="sq-totals">
   <span class="t">Subtotal (sin IVA)</span><span class="v">${{ '{:,.2f}'.format(costs.subtotal_usd) }}</span>
-  <span class="t">IVA</span><span class="v">${{ '{:,.2f}'.format(costs.iva_usd) }}</span>
+  <span class="t">IVA{{ ' (del cargo de tarjeta y servicios)' if card_line else '' }}</span><span class="v">${{ '{:,.2f}'.format(costs.iva_usd) }}</span>
   <span class="t grand">Total</span><span class="v grand">${{ '{:,.2f}'.format(costs.total_usd) }}</span>
 </div>
 {# Totales por línea, fuera de banda (solo en el autoguardado; al dibujar la página ya están en la tabla). #}

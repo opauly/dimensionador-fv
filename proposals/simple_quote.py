@@ -74,10 +74,13 @@ def card_specs(fee: dict) -> tuple[str, str]:
     pagos_es = "1 pago" if n == 1 else f"{n} pagos"
     pagos_en = "1 payment" if n == 1 else f"{n} payments"
     per = ONVO_FIXED_USD + ONVO_PAYOUT_USD
-    es = (f"Comisión ONVO {ONVO_PCT * 100:.1f}% + ${per:,.2f} por pago ({pagos_es}). "
-          f"Equivale a {fee['pct_of_base']:.2f}% del monto cotizado")
-    en = (f"ONVO fee {ONVO_PCT * 100:.1f}% + ${per:,.2f} per payment ({pagos_en}). "
-          f"Equals {fee['pct_of_base']:.2f}% of the quoted amount")
+    amt = fee["amount_usd"]
+    iva = _r2(amt * CARD_FEE_IVA)
+    pct = round(CARD_FEE_IVA * 100)
+    es = (f"Comisión ONVO {ONVO_PCT * 100:.1f}% + ${per:,.2f} por pago ({pagos_es}): ${amt:,.2f}, "
+          f"más IVA {pct}% sobre este cargo: ${iva:,.2f}")
+    en = (f"ONVO fee {ONVO_PCT * 100:.1f}% + ${per:,.2f} per payment ({pagos_en}): ${amt:,.2f}, "
+          f"plus {pct}% VAT on this fee: ${iva:,.2f}")
     return es, en
 
 
@@ -141,7 +144,7 @@ def service_line(s: dict) -> dict:
     return {
         "item": s.get("item") or "",
         "item_en": s.get("item_en") or s.get("item") or "",
-        "qty": None,
+        "qty": 1.0,
         "unit_cost": float(s.get("unit_cost_usd") or 0),
         "iva_pct": float(s.get("iva_pct") if s.get("iva_pct") is not None else 0.13),
         "specs": s.get("specs") or "",
@@ -250,6 +253,44 @@ def _usd(v: float) -> str:
     return f"${v:,.2f}"
 
 
+_EN_CACHE: dict[str, str] = {}
+
+_EN_PROMPT = """Translate each of these texts from a solar/electrical service quotation into English (US).
+
+Rules:
+- Keep brand names, model numbers, units and technical abbreviations exactly as written (MC4, THHN, AWG, Victron, 120 V...).
+- If a text is already in English, return it unchanged.
+- Natural, concise, professional wording; no extra words, no explanations.
+- Return ONLY a JSON array of strings, the same length and order as the input.
+
+Input:
+{texts}
+"""
+
+
+def _to_english(texts: list[str]) -> dict[str, str]:
+    """{texto: traducción al inglés} con una sola llamada a la IA (ai/client.py), con caché
+    por proceso. Si falla, devuelve lo que tenga en caché: el PDF nunca se bloquea por esto."""
+    import json
+
+    missing = sorted({t for t in texts if t and t.strip() and t not in _EN_CACHE})
+    if missing:
+        try:
+            from ai.client import MODEL, get_client
+
+            resp = get_client().messages.create(
+                model=MODEL, max_tokens=1500,
+                messages=[{"role": "user", "content": _EN_PROMPT.format(texts=json.dumps(missing, ensure_ascii=False))}],
+            )
+            raw = resp.content[0].text.strip()
+            out = json.loads(raw[raw.index("["): raw.rindex("]") + 1])
+            if isinstance(out, list) and len(out) == len(missing) and all(isinstance(x, str) and x.strip() for x in out):
+                _EN_CACHE.update({src: dst.strip() for src, dst in zip(missing, out)})
+        except Exception:  # noqa: BLE001 — una traducción es un extra, nunca un bloqueo
+            pass
+    return {t: _EN_CACHE[t] for t in texts if t in _EN_CACHE}
+
+
 def _qty(v) -> str:
     if v is None:
         return ""
@@ -271,13 +312,41 @@ def build_context(blob: dict, proposal: dict, quote_str: str, version_date: str 
         d = f"{p[1]}/{p[0]}/{p[2]}" if len(p) == 3 else d
     co = get_company_info()
     bank = get_bank_info()
-    items = [{
-        "item": li.get("item") if es else (li.get("item_en") or li.get("item")),
-        "qty": _qty(li.get("qty")),
-        "specs": li.get("specs") if es else (li.get("specs_en") or li.get("specs")),
-        "total": _usd(float(li.get("total") or 0)),
-        "card_fee": bool(li.get("card_fee")),
-    } for li in costs["line_items"] if has_content(li)]
+    project_label = proposal.get("project_label") or ""
+    en_of: dict[str, str] = {}
+    if not es:
+        # Lo que no tiene texto propio en inglés (nombre del proyecto, líneas escritas solo en
+        # español) se traduce automáticamente para que el PDF no mezcle idiomas.
+        pending = [project_label]
+        for li in costs["line_items"]:
+            for k in ("item", "specs"):
+                if (li.get(k) or "").strip() and (li.get(f"{k}_en") or li.get(k)) == li.get(k):
+                    pending.append(li[k])
+        en_of = _to_english(pending)
+        project_label = en_of.get(project_label, project_label)
+
+    def text(li, k):
+        if es:
+            return li.get(k)
+        own = li.get(f"{k}_en")
+        return own if own and own != li.get(k) else en_of.get(li.get(k) or "", li.get(k))
+
+    def row(li, total):
+        return {"item": text(li, "item"), "qty": _qty(li.get("qty")),
+                "specs": text(li, "specs"), "total": _usd(total)}
+
+    # El cargo de tarjeta va en su propia línea con su IVA incluido: el IVA de esa línea
+    # es del cobro de ONVO, no de los servicios. Subtotal/IVA muestran solo los servicios.
+    services = [li for li in costs["line_items"] if not li.get("card_fee") and has_content(li)]
+    card_li = next((li for li in costs["line_items"] if li.get("card_fee")), None)
+    items = [row(li, float(li.get("total") or 0)) for li in services]
+    svc_sub = _r2(sum(float(li.get("total") or 0) for li in services))
+    svc_iva = _r2(sum(_r2(float(li.get("total") or 0) * float(li.get("iva_pct") or 0)) for li in services))
+    card_row = None
+    if card_li:
+        fee = float(card_li["total"])
+        card_row = row(card_li, _r2(fee + _r2(fee * CARD_FEE_IVA)))  # mismo redondeo que compute()
+        card_row["item"] += " (IVA incluido)" if es else " (VAT included)"
     return {
         "logo_b64": get_asset_b64("logo"),
         "signature_white_b64": get_asset_b64("signature_white"),
@@ -286,14 +355,16 @@ def build_context(blob: dict, proposal: dict, quote_str: str, version_date: str 
         "date": d,
         "client": {
             "name": client.get("name") or proposal.get("client_name") or "",
-            "project": proposal.get("project_label") or "",
+            "project": project_label,
             "location": client.get("location") or "",
         },
         "type_label": label_es if es else label_en,
         "intro": blob.get("intro") or "",
         "cost_items": items,
-        "subtotal_usd": _usd(costs["subtotal_usd"]),
-        "iva_usd": _usd(costs["iva_usd"]),
+        "card_row": card_row,
+        "subtotal_usd": _usd(svc_sub if card_row else costs["subtotal_usd"]),
+        "iva_usd": _usd(svc_iva if card_row else costs["iva_usd"]),
+        "show_iva": (svc_iva > 0) if card_row else True,
         "total_usd": _usd(costs["total_usd"]),
         "payment_notes": blob.get("notes") or [],
         "bank_local_lines": bank["bank_local_lines"] if es else bank["bank_local_lines_en"],

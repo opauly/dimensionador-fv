@@ -241,7 +241,7 @@ def fila(pid, vid):
     proposal, version, blob = _editable(pid, vid)
     blob = _save(proposal, version, blob, request.form)
     lines = [li for li in blob["costs"]["line_items"] if not li.get("card_fee")]
-    lines.append({"item": "", "item_en": "", "qty": None, "unit_cost": 0.0, "iva_pct": 0.13,
+    lines.append({"item": "", "item_en": "", "qty": 1.0, "unit_cost": 0.0, "iva_pct": 0.13,
                   "specs": "", "specs_en": ""})
     blob = _store_lines(proposal, version, blob, lines)
     return render_template("simple_quotes/_form.html", **_ctx(proposal, version, blob))
