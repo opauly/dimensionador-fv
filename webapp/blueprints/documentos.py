@@ -99,6 +99,43 @@ def menu(vid):
                            note="Vista previa: no crea proyecto ni guarda nada.")
 
 
+def _is_service_project(project: dict) -> bool:
+    """Mantenimiento / reparación / eléctrico / otro, o un proyecto sin cotización del wizard: no hay
+    diseño (BOM, unifilar, planos), solo las cotizaciones sencillas vinculadas."""
+    from proposals.simple_quote import TYPE_LABELS
+
+    return not project.get("proposal_id") or project.get("system_type") in TYPE_LABELS
+
+
+def _service_menu(project: dict):
+    """«Ver» de un proyecto de servicio: el PDF de cada cotización vinculada (migración 076)."""
+    from database.project_quotes_db import list_project_quotes, short_label
+    from database.proposals_db import format_quote_number
+    from database.supabase_client import get_client
+    from webapp.blueprints.proposals import _signed_url
+
+    items = []
+    for r in list_project_quotes(project["id"]):
+        pr = r.get("proposals") or {}
+        v = (get_client().table("proposal_versions").select("version_number, pdf_path, locked")
+             .eq("id", r.get("version_id")).limit(1).execute().data or [{}])[0] if r.get("version_id") else {}
+        number = format_quote_number(pr.get("quote_number"), r.get("created_at") or "", v.get("version_number") or 1)
+        if v.get("pdf_path"):
+            href = _signed_url(v["pdf_path"])
+        elif r.get("version_id"):
+            href = url_for("simple_quotes.pdf", pid=r["proposal_id"], vid=r["version_id"])
+        else:
+            href = None
+        items.append({"icon": "📄", "title": f"Cotización {number} (PDF)",
+                      "sub": f"{short_label(pr.get('project_label')) or 'Cotización'} · ${float(r.get('contract_usd') or 0):,.2f}",
+                      "href": href, "new_tab": True})
+        items.append({"icon": "✏️", "title": "Abrir en Cotizaciones", "sub": "Versiones, nueva versión y estado",
+                      "href": url_for("proposals.index", abrir=r["proposal_id"])})
+    note = None if items else "Este proyecto no tiene cotización vinculada."
+    return render_template("documentos/_menu.html", title=project.get("client_name") or "Proyecto",
+                           client="Documentos del proyecto", items=items, note=note)
+
+
 @bp.route("/proyecto/<pid>/menu")
 def menu_proyecto(pid):
     """Same menu inside Proyectos (its «Ver» button): the project's own, editable pages for the engineering documents."""
@@ -109,6 +146,8 @@ def menu_proyecto(pid):
     project = get_project(pid)
     if not project:
         abort(404)
+    if _is_service_project(project):
+        return _service_menu(project)
     d = projects_design.load(project)
     chosen = d.get("chosen") or {}
     pdf_url = _signed_url(chosen["pdf_path"]) if chosen.get("pdf_path") else None
