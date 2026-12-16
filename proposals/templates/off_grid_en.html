@@ -6,7 +6,7 @@
 {% include "_styles.css.j2" %}
 </style>
 </head>
-<body>
+<body{% if compact %} class="compact"{% endif %}>
 <div class="page-wrap">
 
 <!-- ── HEADER ────────────────────────────────────────────────────────────── -->
@@ -147,7 +147,7 @@
 <p style="font-size:6pt; color:#666; margin:2pt 0 0 0;">
   * Estimate based only on the energy charge and the fixed access charge.
   Does not include the bomberos surcharge, public lighting charge, VAT, or
-  Generación Distribuida charges, which will appear on the real CNFL bill
+  Generación Distribuida charges, which will appear on the real {{ utility_name or 'utility' }} bill
   once the system is installed.
 </p>
 {% endif %}

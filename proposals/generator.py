@@ -351,6 +351,7 @@ def _scope_block(consumption: dict, system_type: str, language: str = "es") -> t
         return None, None
     lines.sort(key=lambda r: -float(r["estimated_kwh_day"]))
     top, rest = lines[:8], lines[8:]
+    compact_n = 6                                       # rows kept when the PDF needs its compact pass (generate_pdf)
 
     # Load names are free text (usually Spanish): put the ones shown into the PDF's language (one cached AI call; unchanged on failure).
     from ai.load_names import translate_names
@@ -368,19 +369,22 @@ def _scope_block(consumption: dict, system_type: str, language: str = "es") -> t
             out.append({"name": name, "kwh": f"{float(r['estimated_kwh_day']):.1f}"})
         return out
 
-    def more(es: bool):
-        if not rest:
+    def more(es: bool, keep: int = 8):
+        tail = lines[keep:]
+        if not tail:
             return None
-        n, kwh = len(rest), sum(float(r["estimated_kwh_day"]) for r in rest)
+        n, kwh = len(tail), sum(float(r["estimated_kwh_day"]) for r in tail)
         return (f"+ {n} cargas pequeñas" if es else f"+ {n} small loads"), f"{kwh:.1f}"
 
     hy = system_type == "hybrid"
     es = {"title": "CARGAS RESPALDADAS" if hy else "CARGAS CONTEMPLADAS",
           "sized": (f"Cargas con respaldo: {daily:.1f} kWh/día" if hy else f"Consumo diario: {daily:.2f} kWh/día"),
           "col_load": "Carga", "rows": rows(True), "more": more(True), "unit": "kWh/día"}
+    es["rows_compact"], es["more_compact"] = es["rows"][:compact_n], more(True, compact_n)
     en = {"title": "BACKED-UP LOADS" if hy else "LOADS COVERED",
           "sized": (f"Backed-up loads: {daily:.1f} kWh/day" if hy else f"Daily consumption: {daily:.2f} kWh/day"),
           "col_load": "Load", "rows": rows(False), "more": more(False), "unit": "kWh/day"}
+    en["rows_compact"], en["more_compact"] = en["rows"][:compact_n], more(False, compact_n)
     return es, en
 
 
@@ -401,6 +405,23 @@ def _date_for_language(date_str: str, language: str) -> str:
     if len(parts) == 3 and all(p.isdigit() for p in parts):
         return f"{parts[1]}/{parts[0]}/{parts[2]}"
     return date_str
+
+
+def _utility_name(utility: dict) -> str | None:
+    """The client's distributor abbreviation (CNFL, ICE, …) for the bill footnote; None when unknown or unreadable."""
+    utility = utility or {}
+    if utility.get("distributor_abbrev"):              # Off-Grid/Hybrid store the tariff with its abbreviation (consumption.utility)
+        return utility["distributor_abbrev"]
+    dist_id = utility.get("distributor_id")
+    if not dist_id:
+        return None
+    try:
+        from database.tariffs_db import list_distributors
+
+        d = next((d for d in list_distributors() if d.get("id") == dist_id), None)
+        return (d.get("abbreviation") or d.get("name")) if d else None
+    except Exception:                                   # noqa: BLE001 — a footnote word never blocks the PDF
+        return None
 
 
 def _build_context(data: dict, language: str) -> dict:
@@ -844,6 +865,8 @@ def build_from_wizard_blob(
         # Hybrid only — set by wizard/off_grid.py Step 6 when grid-connected
         # with a known tariff; None (and unused) for Off-Grid/Grid Zero.
         "hybrid_savings": equipment.get("hybrid_savings"),
+        # Distributor named in the bill footnote (was hard-coded "CNFL": Juan Diego Castro is ICE, 2026-12-15).
+        "utility_name": _utility_name(consumption.get("utility") or utility),
         "cost_per_wp":               cost_per_wp,
         "warranty_inverter_years":   f"{inv_warranty} años",
         "warranty_inverter_years_en": f"{inv_warranty} years",
@@ -917,13 +940,27 @@ def generate_pdf(data: dict, system_type: str, language: str) -> bytes:
         direct_kwh=_coverage.get("direct"),
     )
 
-    html_str = template.render(**context)
+    context["utility_name"] = data.get("utility_name")
 
-    pdf = weasyprint.HTML(
-        string=html_str,
-        base_url=str(TEMPLATE_DIR),
-    ).write_pdf()
-    return pdf
+    def _render(ctx: dict):
+        return weasyprint.HTML(string=template.render(**ctx), base_url=str(TEMPLATE_DIR)).render()
+
+    doc = _render(context)
+    if len(doc.pages) > 1:
+        # One page is the design. When the content spills over, retry tighter before accepting a 2nd page: first only
+        # tighter cell padding and gaps, then also the loads box cut to its top rows. The first variant that fits one page
+        # wins; when none does, the full-size layout is kept (its tables move whole to page 2, never split).
+        # Juan Diego Castro 2026-12-15: 12 cost lines + 9 backed-up loads overflowed by the warranty table.
+        scope = context.get("scope")
+        variants = [{"compact": True}]
+        if scope and len(scope.get("rows") or []) > len(scope.get("rows_compact") or []):
+            variants.append({"compact": True, "scope": {**scope, "rows": scope["rows_compact"], "more": scope["more_compact"]}})
+        for extra in variants:
+            trial = _render({**context, **extra})
+            if len(trial.pages) == 1:
+                doc = trial
+                break
+    return doc.write_pdf()
 
 
 def upload_pdf(pdf_bytes: bytes, proposal_id: str, version_number: int, client_name: str) -> str:

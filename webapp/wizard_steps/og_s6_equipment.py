@@ -358,7 +358,7 @@ def _og_scenario_projection(
         bank = {
             "battery_count": battery_count_override,
             "total_kwh_installed": total_kwh_installed,
-            "discharge_pct": round(daily_generation / total_kwh_installed * 100, 2) if total_kwh_installed > 0 else 0.0,
+            "discharge_pct": round(min(100.0, daily_kwh / total_kwh_installed * 100), 2) if total_kwh_installed > 0 else 0.0,
         }
     else:
         bank = size_battery_bank(
@@ -634,7 +634,9 @@ def _compute(blob: dict, vid: str | None = None) -> dict:
             battery_bank = {
                 "battery_count": m_battery_count,
                 "total_kwh_installed": total_kwh_installed,
-                "discharge_pct": round(display_daily_generation / total_kwh_installed * 100, 2) if total_kwh_installed > 0 else 0.0,
+                # Typical-day depth = the daily LOAD over the bank, as the auto scenarios compute it. Before 2026-12-15 manual mode
+                # divided the daily GENERATION instead (Juan Diego Castro: 30.6 / 19.88 kWh = 154 %).
+                "discharge_pct": round(min(100.0, daily_kwh / total_kwh_installed * 100), 2) if total_kwh_installed > 0 else 0.0,
             }
             if pvgis_daily_series and len(pvgis_daily_series) >= 300 and battery_bank["total_kwh_installed"] > 0:
                 _m_gen = [v * display_array_kw * _DERATING for v in pvgis_daily_series]

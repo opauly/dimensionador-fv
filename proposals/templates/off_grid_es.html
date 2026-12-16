@@ -6,7 +6,7 @@
 {% include "_styles.css.j2" %}
 </style>
 </head>
-<body>
+<body{% if compact %} class="compact"{% endif %}>
 <div class="page-wrap">
 
 <!-- ── HEADER ────────────────────────────────────────────────────────────── -->
@@ -148,7 +148,7 @@
   * Estimación basada únicamente en el cargo por energía y el cargo fijo de
   acceso. No incluye bomberos, alumbrado público, IVA, ni cargos de
   Generación Distribuida, los cuales sí aparecerán en la factura real de
-  CNFL una vez instalado el sistema.
+  {{ utility_name or 'la distribuidora' }} una vez instalado el sistema.
 </p>
 {% endif %}
 

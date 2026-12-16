@@ -34,6 +34,19 @@
   --green-border: #3d9a5c;
 }
 
+/* Compact pass — generate_pdf() re-renders with <body class="compact"> only when the normal layout spills onto a 2nd
+   page, and keeps it only if that brings the proposal back to one page. Same fonts, just less air. */
+body.compact {
+  --gap-section: 3pt;
+  --gap-table:   2pt;
+  --pad-cell-y:  0.8pt;
+}
+body.compact .coverage-note { margin-bottom: 4pt; }
+/* The savings line under the tech table carries an inline -4pt pull-up sized for the normal gaps; with the compact gaps
+   that pull-up lands it on the table's last row. */
+body.compact .tech-table + .coverage-note { margin-top: 1pt !important; }
+body.compact .intro { margin-bottom: 2pt; }
+
 @page {
   size: A4;
   /* The bottom margin is a reserved band for the fixed footer. .footer-wrap
@@ -323,6 +336,11 @@ body {
   vertical-align: middle;
 }
 .warranty-table td.wleft { text-align: left; }
+/* Never split the bank or warranty table across a page, and keep a section title with what follows it: when the
+   general-info block doesn't fit on page 1, the whole table moves to page 2 instead of leaving half its rows behind
+   (Juan Diego Castro, 2026-12-15: the warranty table broke after "Paneles solares"). */
+.bank-table, .warranty-table { page-break-inside: avoid; break-inside: avoid; }
+.bottom-group .section-row { page-break-after: avoid; break-after: avoid; }
 
 /* ── MONTHLY COVERAGE CHART ─────────────────────────────────────────────── */
 .coverage-chart {

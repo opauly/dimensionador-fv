@@ -6,7 +6,7 @@
 {% include "_styles.css.j2" %}
 </style>
 </head>
-<body>
+<body{% if compact %} class="compact"{% endif %}>
 <div class="page-wrap">
 
 <!-- ── HEADER ────────────────────────────────────────────────────────────── -->
@@ -75,7 +75,7 @@
   access charge. It does not include the bomberos surcharge, public
   lighting charge, VAT, or Generación Distribuida charges (distributed
   energy resources fee, access cost, variable generation cost), which will
-  appear on the real CNFL bill once the system is installed.
+  appear on the real {{ utility_name or 'utility' }} bill once the system is installed.
 </p>
 
 <!-- ── BENEFITS ──────────────────────────────────────────────────────────── -->
