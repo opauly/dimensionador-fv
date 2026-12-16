@@ -46,6 +46,11 @@ SYSTEM_TYPE_LABELS = {
     "grid_zero": "Grid Zero",
     "off_grid": "Off-Grid",
     "hybrid": "Híbrido",
+    # Cotizaciones sencillas (migración 077) — editor en blueprints/simple_quotes.py.
+    "mantenimiento": "Mantenimiento",
+    "reparacion": "Reparación",
+    "electrico": "Instalación eléctrica",
+    "otro": "Otro",
 }
 FILTER_OPTIONS = ["Todas", "Borrador", "Enviada", "Ganada", "Perdida"]
 FILTER_MAP = {"Todas": None, "Borrador": "draft", "Enviada": "active", "Ganada": "won", "Perdida": "lost"}
@@ -232,6 +237,12 @@ def _generate_pdf_bytes(vid: str, proposal: dict, vquote: str) -> bytes:
 
     full_v = get_version(vid)
     blob = (full_v or {}).get("data", {})
+    from proposals import simple_quote
+
+    if simple_quote.is_simple(blob):
+        from webapp.blueprints.simple_quotes import _pdf
+
+        return _pdf(proposal, full_v, blob)
     lang = blob.get("meta", {}).get("language", "es")
     # The PDF carries the date it is generated (today) while the version is still open; once the version is locked its date
     # freezes at the lock, so a sent quote keeps its issue date when it is downloaded again later.
@@ -287,12 +298,15 @@ def _detail_ctx(proposal: dict, versions: list[dict], versions_error: str | None
     # draft.effective_step_reached() — never the raw meta.step_reached — so a
     # draft saved under the pre-Objetivos numbering resumes on the same content.
     step_reached = 1
+    is_simple = False
     if cur_vid:
         try:
             from database.proposals_db import get_version
+            from proposals.simple_quote import is_simple as _is_simple
             from wizard.draft import effective_step_reached
 
             full_v = get_version(cur_vid)
+            is_simple = _is_simple((full_v or {}).get("data"))
             step_reached = effective_step_reached(((full_v or {}).get("data") or {}).get("meta"))
         except Exception:
             pass
@@ -335,7 +349,8 @@ def _detail_ctx(proposal: dict, versions: list[dict], versions_error: str | None
         "cur_version_locked": cur_vlocked,
         # Hardcoded, not url_for() — the wizard blueprint doesn't exist until
         # Step 3 (see module docstring). This is a real 404 today, by design.
-        "wizard_step_url": f"/cotizaciones/asistente/{cur_vid}/paso/{step_reached}" if cur_vid else None,
+        "wizard_step_url": (url_for("simple_quotes.editar", pid=pid) if is_simple
+                            else f"/cotizaciones/asistente/{cur_vid}/paso/{step_reached}") if cur_vid else None,
         "versions": [_version_row_ctx(v, proposal) for v in reversed(versions)],
         "versions_error": versions_error,
         "project": project,
@@ -469,6 +484,10 @@ def nueva_version(pid, vid):
     full_v = get_version(vid)
     data = (full_v or {}).get("data", {})
     new_v = create_version(pid, data)
+    from proposals.simple_quote import is_simple
+
+    if is_simple(data):
+        return redirect(url_for("simple_quotes.editar", pid=pid), code=303)
     # Hardcoded — see module docstring; the wizard blueprint lands in Step 3.
     return redirect(f"/cotizaciones/asistente/{new_v['id']}/paso/1", code=303)
 

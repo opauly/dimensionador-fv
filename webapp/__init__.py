@@ -25,11 +25,13 @@ def create_app() -> Flask:
     from webapp.blueprints.pricing import bp as pricing_bp
     from webapp.blueprints.projects import bp as projects_bp
     from webapp.blueprints.proposals import bp as proposals_bp
+    from webapp.blueprints.simple_quotes import bp as simple_quotes_bp
     from webapp.blueprints.wizard import bp as wizard_bp
 
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(proposals_bp)
+    app.register_blueprint(simple_quotes_bp)
     app.register_blueprint(documentos_bp)
     app.register_blueprint(techo_bp)
     app.register_blueprint(wizard_bp)

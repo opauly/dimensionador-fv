@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+{% include "_styles.css.j2" %}
+.simple-intro { margin-bottom: 4pt; }
+.cost-table tr.card-fee td { font-style: italic; }
+</style>
+</head>
+<body{% if compact %} class="compact"{% endif %}>
+<div class="page-wrap">
+
+<!-- ── HEADER ────────────────────────────────────────────────────────────── -->
+<div class="header">
+  <div class="header-left">
+    <div class="title-cotizacion">QUOTATION</div>
+    <div class="title-solar">{{ type_label | upper }}</div>
+  </div>
+  <div class="header-logo">
+    {% if logo_b64 %}<img src="{{ logo_b64 }}" alt="Pauly &amp; Co.">{% endif %}
+  </div>
+</div>
+
+<!-- ── CLIENT ────────────────────────────────────────────────────────────── -->
+<table class="client-table">
+  {% if quote_number %}<tr><td class="lbl">QUOTE NO.:</td><td>{{ quote_number }}</td></tr>{% endif %}
+  <tr><td class="lbl">CLIENT:</td><td>{{ client.name }}</td></tr>
+  {% if client.project %}<tr><td class="lbl">PROJECT:</td><td>{{ client.project }}</td></tr>{% endif %}
+  {% if client.location %}<tr><td class="lbl">LOCATION:</td><td>{{ client.location }}</td></tr>{% endif %}
+  <tr><td class="lbl">DATE:</td><td>{{ date }}</td></tr>
+  <tr><td class="lbl">SERVICE:</td><td>{{ type_label }}</td></tr>
+</table>
+
+{% if intro %}
+<div class="intro simple-intro">
+  {% for line in intro.splitlines() if line.strip() %}
+  <p style="margin:0 0 2pt 0;">{{ line }}</p>
+  {% endfor %}
+</div>
+{% endif %}
+
+<!-- ── COST DETAILS ──────────────────────────────────────────────────────── -->
+<div class="section-row"><span class="section-title">COST DETAILS</span></div>
+<table class="gt cost-table">
+  <thead>
+    <tr>
+      <th class="th-item">Item</th>
+      <th class="th-qty">Quantity</th>
+      <th class="th-specs">Specifications</th>
+      <th class="th-total">Total</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for item in cost_items %}
+    <tr{% if item.card_fee %} class="card-fee"{% endif %}>
+      <td class="td-item">{{ item.item }}</td>
+      <td>{{ item.qty }}</td>
+      <td class="td-specs">{{ item.specs }}</td>
+      <td class="td-total">{{ item.total }}</td>
+    </tr>
+    {% endfor %}
+    <tr class="cost-subtotal">
+      <td class="td-item">Subtotal (before VAT)</td><td></td><td></td>
+      <td class="td-total">{{ subtotal_usd }}</td>
+    </tr>
+    <tr class="cost-subtotal">
+      <td class="td-item">VAT</td><td></td><td></td>
+      <td class="td-total">{{ iva_usd }}</td>
+    </tr>
+    <tr class="cost-total">
+      <td class="td-item"><strong>Total</strong></td><td></td><td></td>
+      <td class="td-total"><strong>{{ total_usd }}</strong></td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="flex-spacer"></div>
+<div class="bottom-group">
+<!-- ── ADDITIONAL NOTES ──────────────────────────────────────────────────── -->
+<div class="section-row"><span class="section-title">ADDITIONAL NOTES</span></div>
+<ul class="notes-list">
+  {% for note in payment_notes %}
+  <li>{{ note }}</li>
+  {% endfor %}
+</ul>
+<table class="bank-table">
+  <thead>
+    <tr>
+      <th>Local Transfer</th>
+      <th>International Transfer</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>{% for line in bank_local_lines %}{{ line }}<br>{% endfor %}</td>
+      <td>{% for line in bank_intl_lines %}{{ line }}<br>{% endfor %}</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+</div>
+
+<!-- ── FIXED FOOTER ──────────────────────────────────────────────────────── -->
+<div class="footer-wrap">
+  <div class="footer-card">
+    <div class="footer-sig">
+      {% if signature_white_b64 %}<img src="{{ signature_white_b64 }}" alt="Signature">{% endif %}
+    </div>
+    <div class="footer-center">
+      <div class="name">{{ company.contact_name }}</div>
+      <div>{{ company.contact_title }}</div>
+      <div>{{ company.license }}</div>
+    </div>
+    <div class="footer-right">
+      <p><span class="contact-label">Phone/WhatsApp:</span> {{ company.phone }}</p>
+      <p><span class="contact-label">Email:</span> {{ company.email }}</p>
+      <p><span class="contact-label">Website:</span> {{ company.website }}</p>
+    </div>
+    <div class="footer-isotipo">
+      {% if isotipo_white_b64 %}<img src="{{ isotipo_white_b64 }}" alt="Pauly &amp; Co.">{% endif %}
+    </div>
+  </div>
+  <div class="validity">Offer validity: {{ validity_days }} business days from its delivery</div>
+</div>
+
+</body>
+</html>

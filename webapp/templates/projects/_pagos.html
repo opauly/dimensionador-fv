@@ -7,11 +7,12 @@
      two rate `<input>`s (`commission_pct` / `iva_pct`) via inline `onclick`
      — nothing is submitted, and there is no third "method" value stored
      anywhere. Both rates stay freely editable by hand afterwards.
-   - Every USD figure shown (`Comisión USD` / `IVA USD` / `Por depositar`)
-     is `webapp/blueprints/projects_payments.py:render_panel()`'s freshly
-     computed `onvo_breakdown()` result for this row's *persisted* rates
-     (item 46) — never the persisted `net_deposited` column, so a stale or
-     hand-corrupted value there can never surface here.
+   - Every USD figure shown (Comisión / Liquidación / IVA retenido / Por
+     depositar) is `render_panel()`'s freshly computed
+     `calculations/onvo.py:payment_breakdown()` for this row's *persisted*
+     rates (real ONVO model, 2026-12-15) — never the persisted
+     `net_deposited` column. The IVA retention is shown apart: it is not a
+     cost, Hacienda credits it on the IVA return.
    - Each row's own `Guardar` is its own `<form>`, htmx-posted to
      `pago_onvo_guardar`, target `#subpanel` — same one-row-one-form shape
      as `_presupuesto.html`'s own Pagos block, but a **different URL**: this
@@ -52,6 +53,7 @@
   display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 10px;
 }
 .pg-grid-2 { grid-template-columns: 0.6fr 1fr 1.2fr 1.6fr; }
+.pg-grid-onvo, .pg-grid:not(.pg-grid-2) { grid-template-columns: repeat(4, 1fr); }
 .pg-grid label {
   display: block; font-size: 0.68rem; font-weight: 700; color: var(--muted);
   text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 3px;
@@ -98,32 +100,46 @@
           <div class="pg-monto">Monto bruto: {{ p.amount_str }}</div>
           <div class="pg-toggle">
             <button type="button" class="pg-toggle-btn {{ 'active' if p.is_transferencia else '' }}"
-                    onclick="document.getElementById('cpct-{{ p.id }}').value='0'; document.getElementById('ipct-{{ p.id }}').value='0';">
+                    onclick="['cpct','fixd','pout','rpct'].forEach(k => document.getElementById(k + '-{{ p.id }}').value = '0');">
               Transferencia
             </button>
             <button type="button" class="pg-toggle-btn {{ 'active' if not p.is_transferencia else '' }}"
-                    onclick="document.getElementById('cpct-{{ p.id }}').value='{{ default_commission_pct }}'; document.getElementById('ipct-{{ p.id }}').value='{{ default_iva_pct }}';">
+                    onclick="document.getElementById('cpct-{{ p.id }}').value='{{ default_commission_pct }}'; document.getElementById('fixd-{{ p.id }}').value='{{ default_fixed }}'; document.getElementById('pout-{{ p.id }}').value='{{ default_payout }}'; document.getElementById('rpct-{{ p.id }}').value='{{ default_retention_pct }}';">
               ONVO tarjeta
             </button>
           </div>
         </div>
 
-        <div class="pg-grid">
+        <div class="pg-grid pg-grid-onvo">
           <div>
             <label>Comisión %</label>
             <input id="cpct-{{ p.id }}" type="number" min="0" step="0.001" name="commission_pct" value="{{ p.commission_pct_input }}">
           </div>
           <div>
-            <label>IVA sobre comisión %</label>
-            <input id="ipct-{{ p.id }}" type="number" min="0" step="0.001" name="iva_pct" value="{{ p.iva_pct_input }}">
+            <label>Fijo por pago $</label>
+            <input id="fixd-{{ p.id }}" type="number" min="0" step="0.01" name="fixed_usd" value="{{ p.fixed_input }}">
           </div>
+          <div>
+            <label title="Depósito inmediato (liquidación en tiempo real)">Liquidación $</label>
+            <input id="pout-{{ p.id }}" type="number" min="0" step="0.01" name="payout_usd" value="{{ p.payout_input }}">
+          </div>
+          <div>
+            <label title="Retención de Hacienda; se acredita en la declaración de IVA">Retención IVA %</label>
+            <input id="rpct-{{ p.id }}" type="number" min="0" step="0.001" name="retention_pct" value="{{ p.retention_pct_input }}">
+          </div>
+        </div>
+        <div class="pg-grid">
           <div>
             <label>Comisión USD</label>
             <div class="pg-figure">{{ p.commission_str }}</div>
           </div>
           <div>
-            <label>IVA USD</label>
-            <div class="pg-figure">{{ p.iva_str }}</div>
+            <label>Liquidación USD</label>
+            <div class="pg-figure">{{ p.payout_str }}</div>
+          </div>
+          <div>
+            <label title="No es costo: se acredita en la declaración de IVA">IVA retenido (recuperable)</label>
+            <div class="pg-figure">{{ p.retention_str }}</div>
           </div>
           <div>
             <label>Por depositar</label>
@@ -138,7 +154,7 @@
           </div>
           <div>
             <label>Fecha</label>
-            <input type="text" name="paid_date" value="{{ p.paid_date }}" placeholder="YYYY-MM-DD">
+            <input type="date" name="paid_date" value="{{ p.paid_date or '' }}">
           </div>
           <div>
             <label>Cuenta bancaria</label>
@@ -176,12 +192,12 @@
     <div class="pg-footer-value">{{ summary_gross_str }}</div>
   </div>
   <div class="pg-footer-card">
-    <div class="pg-footer-label">Comisión total</div>
-    <div class="pg-footer-value">{{ summary_commission_str }}</div>
+    <div class="pg-footer-label">Comisión + liquidación (costo)</div>
+    <div class="pg-footer-value">{{ summary_cost_str }}</div>
   </div>
   <div class="pg-footer-card">
-    <div class="pg-footer-label">IVA sobre comisión total</div>
-    <div class="pg-footer-value">{{ summary_iva_str }}</div>
+    <div class="pg-footer-label">IVA retenido (se acredita)</div>
+    <div class="pg-footer-value">{{ summary_retention_str }}</div>
   </div>
   <div class="pg-footer-card">
     <div class="pg-footer-label">Total por depositar</div>

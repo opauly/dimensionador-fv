@@ -1,0 +1,150 @@
+{# Editor de una versión. Cualquier cambio autoguarda y refresca solo los totales
+   (#sq-totals + los totales por línea, fuera de banda); agregar/quitar líneas,
+   agregar un servicio o cambiar el idioma vuelven a dibujar todo el formulario. #}
+{% set en = (lang == 'en') %}
+{% set save_url = url_for('simple_quotes.guardar', pid=pid, vid=vid) %}
+{% if message %}<div class="sq-msg">{{ message }}</div>{% endif %}
+{% if locked %}
+  <div class="sq-locked">Esta versión está finalizada (bloqueada). Para cambiarla, abre la cotización en la lista y usa "Nueva versión".
+    &nbsp;<a href="{{ url_for('simple_quotes.pdf', pid=pid, vid=vid) }}" target="_blank">Ver PDF</a></div>
+{% endif %}
+<form id="sq-form" hx-post="{{ save_url }}" hx-trigger="change[!target.dataset.full]" hx-target="#sq-totals" hx-swap="innerHTML">
+<fieldset class="sq-fs" {{ 'disabled' if locked }}>
+  <div class="sq-card">
+    <h3>Cliente</h3>
+    {% if project %}<p class="sq-note" style="margin:0 0 10px;">Proyecto: <a href="{{ project_url }}">{{ project.title or project.client_name }}</a></p>{% endif %}
+    <div class="sq-grid">
+      <div class="wide">
+        <label class="flabel">Cliente</label>
+        <input class="finput" name="client_name" value="{{ blob.client.name }}" list="sq-clients" autocomplete="off">
+        <datalist id="sq-clients">{% for n in client_names %}<option value="{{ n }}">{% endfor %}</datalist>
+      </div>
+      <div>
+        <label class="flabel">Tipo de trabajo</label>
+        <select class="finput" name="system_type">
+          {% for v, l in type_options %}<option value="{{ v }}" {{ 'selected' if v == proposal.system_type }}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="wide">
+        <label class="flabel">Proyecto / espacio</label>
+        <input class="finput" name="project_label" value="{{ proposal.project_label or '' }}">
+      </div>
+      <div>
+        <label class="flabel">Idioma del PDF</label>
+        <select class="finput" name="language" data-full="1"
+                hx-post="{{ save_url }}?full=1" hx-trigger="change" hx-include="#sq-form" hx-target="#sq-form-wrap" hx-swap="innerHTML">
+          <option value="es" {{ 'selected' if not en }}>Español</option>
+          <option value="en" {{ 'selected' if en }}>English</option>
+        </select>
+      </div>
+      <div class="wide">
+        <label class="flabel">Ubicación</label>
+        <input class="finput" name="location" value="{{ blob.client.location or '' }}">
+      </div>
+    </div>
+  </div>
+
+  <div class="sq-card">
+    <h3>Detalle de costos{% if en %} (texto en inglés){% endif %}</h3>
+    <table class="sq-lines">
+      <thead>
+        <tr>
+          <th style="width:22%;">Ítem</th>
+          <th>Especificaciones</th>
+          <th style="width:8%;">Cant.</th>
+          <th style="width:12%;">Precio (USD)</th>
+          <th style="width:8%;">IVA</th>
+          <th class="num" style="width:11%;">Total</th>
+          <th style="width:3%;"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for li in lines %}
+          {% set i = loop.index0 %}
+          <tr>
+            <td>
+              {% if en %}
+                <input class="finput" name="item_en" value="{{ li.item_en or '' }}" placeholder="Item">
+                <input type="hidden" name="item" value="{{ li.item or '' }}">
+              {% else %}
+                <input class="finput" name="item" value="{{ li.item or '' }}" placeholder="Ítem">
+                <input type="hidden" name="item_en" value="{{ li.item_en or '' }}">
+              {% endif %}
+            </td>
+            <td>
+              {% if en %}
+                <textarea class="finput" name="specs_en" rows="1">{{ li.specs_en or '' }}</textarea>
+                <input type="hidden" name="specs" value="{{ li.specs or '' }}">
+              {% else %}
+                <textarea class="finput" name="specs" rows="1">{{ li.specs or '' }}</textarea>
+                <input type="hidden" name="specs_en" value="{{ li.specs_en or '' }}">
+              {% endif %}
+            </td>
+            <td><input class="finput" name="qty" value="{{ '' if li.qty is none else ('%g' % li.qty) }}" placeholder="—" inputmode="decimal"></td>
+            <td><input class="finput" name="unit_cost" value="{{ '%.2f' % (li.unit_cost or 0) }}" inputmode="decimal"></td>
+            <td>
+              <select class="finput" name="iva">
+                <option value="13" {{ 'selected' if (li.iva_pct or 0) > 0 }}>13%</option>
+                <option value="0" {{ 'selected' if not (li.iva_pct or 0) > 0 }}>0%</option>
+              </select>
+            </td>
+            <td class="num"><span class="rt" id="sq-rt-{{ i }}">${{ '{:,.2f}'.format(li.total or 0) }}</span></td>
+            <td>
+              <button type="button" class="sq-x" title="Quitar línea"
+                      hx-post="{{ url_for('simple_quotes.quitar', pid=pid, vid=vid, i=i) }}" hx-include="#sq-form"
+                      hx-target="#sq-form-wrap" hx-swap="innerHTML">✕</button>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="sq-note" style="padding:10px 4px;">Sin líneas todavía. Agrega un servicio o una línea libre.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="sq-note">Cantidad vacía = monto global (en el PDF no se muestra cantidad). Total = cantidad × precio, sin IVA.</p>
+    <div class="sq-row-actions">
+      <button type="button" class="sq-btn" hx-post="{{ url_for('simple_quotes.fila', pid=pid, vid=vid) }}"
+              hx-include="#sq-form" hx-target="#sq-form-wrap" hx-swap="innerHTML">+ Línea libre</button>
+      {% if services %}
+        <span class="sq-svc">
+          <select class="finput" name="service_id" id="sq-service" data-full="1">
+            {% for s in services %}<option value="{{ s.id }}">{{ s.item }}{% if s.unit_cost_usd %} · ${{ '{:,.2f}'.format(s.unit_cost_usd) }}{% endif %}</option>{% endfor %}
+          </select>
+          <button type="button" class="sq-btn" hx-post="{{ url_for('simple_quotes.servicio', pid=pid, vid=vid) }}"
+                  hx-include="#sq-form" hx-target="#sq-form-wrap" hx-swap="innerHTML">+ Agregar servicio</button>
+        </span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="sq-card">
+    <h3>Pago con tarjeta (opcional)</h3>
+    <div class="sq-card-fee">
+      <label><input type="hidden" name="card_enabled" value="0"><input type="checkbox" name="card_enabled" value="1" {{ 'checked' if card.enabled }} data-full="1"
+             hx-post="{{ save_url }}?full=1" hx-trigger="change" hx-include="#sq-form" hx-target="#sq-form-wrap" hx-swap="innerHTML"> Agregar cargo por pago con tarjeta</label>
+      <label>Número de pagos con tarjeta
+        <input class="finput" type="number" name="card_payments" min="1" max="12" value="{{ card.payments or 1 }}" style="width:70px;"></label>
+    </div>
+    <p class="sq-note">Agrega la línea "Cargo por pago con tarjeta" con el detalle del porcentaje. Se calcula para que, después de la comisión de ONVO
+      ({{ '%.1f' % onvo.pct }}% + ${{ '%.2f' % onvo.per_payment }} por pago, incluida la liquidación de $3), te llegue completo el total cotizado. Lleva 13% de IVA.</p>
+  </div>
+
+  <div class="sq-card">
+    <h3>Textos del PDF</h3>
+    <label class="flabel">Párrafo inicial</label>
+    <textarea class="finput" name="intro" rows="2">{{ blob.intro or '' }}</textarea>
+    <label class="flabel" style="margin-top:10px;">Notas adicionales <small>(una por línea; van antes de las cuentas bancarias)</small></label>
+    <textarea class="finput" name="notes" rows="4">{{ (blob.notes or []) | join('\n') }}</textarea>
+  </div>
+</fieldset>
+</form>
+
+<div class="sq-card">
+  <div id="sq-totals">{% include "simple_quotes/_totals.html" %}</div>
+  <div class="sq-actions" style="margin-top:14px;">
+    <a class="sq-btn" href="{{ url_for('simple_quotes.pdf', pid=pid, vid=vid) }}" target="_blank">Ver PDF</a>
+    {% if not locked %}
+      <button type="button" class="sq-btn solid" hx-post="{{ url_for('simple_quotes.finalizar', pid=pid, vid=vid) }}" hx-include="#sq-form"
+              hx-target="#sq-form-wrap" hx-swap="innerHTML" hx-confirm="¿Finalizar esta versión? Queda bloqueada y se guarda su PDF.">Finalizar versión</button>
+    {% endif %}
+  </div>
+</div>

@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Cotización sencilla — Pauly&amp;Co Solar Tool{% endblock %}
+{% block content %}
+{% include "simple_quotes/_styles.html" %}
+<div class="sq-wrap">
+  <div class="sq-head">
+    <div>
+      <p class="section-title">Nueva cotización sencilla</p>
+      <p class="section-sub" style="margin:0;">Mano de obra, materiales y otros servicios, sin dimensionar un sistema. Mismo formato de PDF que el wizard.</p>
+    </div>
+    <a class="sq-back" href="{{ url_for('proposals.index') }}">← Cotizaciones</a>
+  </div>
+
+  {% if error %}<div class="sq-msg">{{ error }}</div>{% endif %}
+
+  <form method="post" action="{{ url_for('simple_quotes.crear') }}">
+    {% if project %}<input type="hidden" name="project_id" value="{{ project.id }}">{% endif %}
+    <div class="sq-card">
+      <h3>Cliente</h3>
+      {% if project %}<p class="sq-note" style="margin:0 0 10px;">Desde el proyecto <b>{{ project.title or project.client_name }}</b>.</p>{% endif %}
+      <div class="sq-grid">
+        <div class="wide">
+          <label class="flabel">Cliente</label>
+          <input class="finput" name="client_name" value="{{ client_name }}" list="sq-clients" required autocomplete="off">
+          <datalist id="sq-clients">{% for n in client_names %}<option value="{{ n }}">{% endfor %}</datalist>
+        </div>
+        <div>
+          <label class="flabel">Tipo de trabajo</label>
+          <select class="finput" name="system_type">
+            {% for v, l in type_options %}<option value="{{ v }}" {{ 'selected' if v == system_type }}>{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="wide">
+          <label class="flabel">Proyecto / espacio <small>(opcional, sale en el PDF)</small></label>
+          <input class="finput" name="project_label" value="{{ project_label }}">
+        </div>
+        <div>
+          <label class="flabel">Idioma del PDF</label>
+          <select class="finput" name="language"><option value="es">Español</option><option value="en">English</option></select>
+        </div>
+        <div class="wide">
+          <label class="flabel">Ubicación <small>(opcional)</small></label>
+          <input class="finput" name="location">
+        </div>
+      </div>
+    </div>
+
+    <div class="sq-card">
+      <h3>Servicios a incluir</h3>
+      <p class="sq-note" style="margin:0 0 10px;">Vienen de Administración → Servicios. Después puedes cambiar montos, agregar líneas libres o quitar las que sobren.</p>
+      <div class="sq-svc-list">
+        {% for s in services %}
+          <label><input type="checkbox" name="service" value="{{ s.id }}" {{ 'checked' if s.item in ('Mano de obra', 'Materiales eléctricos') }}>
+            <span>{{ s.item }}{% if s.unit_cost_usd %} <small>· ${{ '{:,.2f}'.format(s.unit_cost_usd) }}</small>{% endif %}</span></label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="sq-actions"><button class="sq-btn green" type="submit">Crear cotización</button></div>
+  </form>
+</div>
+{% endblock %}

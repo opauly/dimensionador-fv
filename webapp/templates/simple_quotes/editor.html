@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ quote_str }} — Cotización sencilla{% endblock %}
+{% block content %}
+{% include "simple_quotes/_styles.html" %}
+<div class="sq-wrap">
+  <div class="sq-head">
+    <div>
+      <p class="section-title">Cotización sencilla · {{ quote_str }}</p>
+      <p class="section-sub" style="margin:0;">Se guarda sola al cambiar cualquier campo.</p>
+    </div>
+    <a class="sq-back" href="{{ url_for('proposals.index', abrir=pid) }}">← Cotizaciones</a>
+  </div>
+  <div id="sq-form-wrap">{% include "simple_quotes/_form.html" %}</div>
+</div>
+{% endblock %}

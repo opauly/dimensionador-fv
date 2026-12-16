@@ -17,7 +17,11 @@
 
 <div style="display:flex;justify-content:space-between;align-items:baseline;">
   <p class="section-title">Cotizaciones</p>
-  <a class="btn" href="{{ url_for('wizard.nueva') }}">Nueva cotización</a>
+  <span style="display:flex;gap:8px;">
+    <a class="btn" style="background:#fff;color:var(--navy);border:1px solid var(--navy);" href="{{ url_for('simple_quotes.nueva') }}"
+       title="Mano de obra, materiales y servicios, sin dimensionar un sistema">Cotización sencilla</a>
+    <a class="btn" href="{{ url_for('wizard.nueva') }}">Nueva cotización</a>
+  </span>
 </div>
 
 {% if request.args.get('aviso') == 'bloqueada' %}
